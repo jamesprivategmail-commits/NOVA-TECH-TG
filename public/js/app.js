@@ -118,8 +118,13 @@ function applyUserProfileUpdate(updated) {
 
   if (state.me && String(state.me.id) === uid) {
     Object.assign(state.me, {
+      novaId: updated.novaId ?? state.me.novaId,
       displayName: updated.displayName ?? state.me.displayName,
+      email: updated.email !== undefined ? updated.email : state.me.email,
       avatarUrl: updated.avatarUrl !== undefined ? updated.avatarUrl : state.me.avatarUrl,
+      avatarData: updated.avatarData !== undefined
+        ? updated.avatarData
+        : (updated.avatarUrl !== undefined ? updated.avatarUrl : state.me.avatarData),
       avatarColor: updated.avatarColor ?? state.me.avatarColor,
       bio: updated.bio !== undefined ? updated.bio : state.me.bio,
       isVerified: updated.isVerified !== undefined ? updated.isVerified : state.me.isVerified
@@ -266,6 +271,7 @@ async function loadConversations() {
 }
 
 async function onSignedIn() {
+  ensureModulesInitialized();
   hideAuth();
   renderMeHeader();
   showTab('chats');
@@ -397,7 +403,7 @@ function wireEvents() {
   on('auth:logout', () => { disconnectSocket(); logout(); });
   on('me:updated', (user) => {
     renderMeHeader();
-    renderProfile();
+    renderProfile(true);
     emit('conversations:changed');
     if (user && user.id) applyUserProfileUpdate(user);
   });
@@ -485,6 +491,24 @@ function wireConnectivity() {
   sync();
 }
 
+let modulesInitialized = false;
+function ensureModulesInitialized() {
+  if (modulesInitialized) return;
+  modulesInitialized = true;
+  initChats();
+  initChat();
+  initStatus();
+  initDiscover();
+  initPosts();
+  initProfile();
+  initSettings();
+  initAdmin();
+  initNotifications();
+  initFriends();
+  initMessageRequests();
+  initCalls();
+}
+
 async function boot() {
   initViewport();
   wireConnectivity();
@@ -499,18 +523,7 @@ async function boot() {
     return;
   }
 
-  initChats();
-  initChat();
-  initStatus();
-  initDiscover();
-  initPosts();
-  initProfile();
-  initSettings();
-  initAdmin();
-  initNotifications();
-  initFriends();
-  initMessageRequests();
-  initCalls();
+  ensureModulesInitialized();
 
   // If we already have a cached profile, display UI IMMEDIATELY (0ms boot)
   if (state.me) {

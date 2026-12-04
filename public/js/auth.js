@@ -122,7 +122,7 @@ async function onLogin(event) {
   showError('');
   const novaId = els.loginNovaId.value.trim();
   const password = els.loginPassword.value;
-  if (!novaId || !password) return showError('Enter your DARK CHAT ID and password');
+  if (!novaId || !password) return showError('Enter your DARK CHAT ID (or email) and password');
 
   const is2faActive = els.login2faSection && !els.login2faSection.classList.contains('hidden');
   let pin = null;

@@ -1,6 +1,6 @@
 // profile.js - own profile screen, user profile sheet, and friendship controls
-import { api, ApiError } from './api.js';
-import { state, emit, on, saveCachedMe } from './state.js';
+import { api, ApiError, mediaSrc } from './api.js';
+import { state, emit, on, saveCachedMe, saveToken } from './state.js';
 import {
   $, avatar, icon, escapeHtml, toast, openSheet, closeSheet, confirmSheet, setBusy, verifyBadge, fileToDataUrl
 } from './ui.js';
@@ -87,6 +87,7 @@ function openPhotoPreviewSheet(dataUrl, mime) {
         setBusy(btn, true, 'Saving...');
         try {
           const res = await api.updateMe({ avatarData: dataUrl, avatarMime: mime });
+          if (res.token) saveToken(res.token);
           state.me = res.user;
           saveCachedMe(res.user);
           emit('me:updated', res.user);
@@ -154,7 +155,7 @@ export function renderProfile(force = false) {
     ? me.friendsCount
     : (state.friendsData?.friendsCount ?? state.friendsData?.friends?.length ?? 0);
 
-  const meKey = `${me.id}_${me.displayName}_${me.avatarUrl || me.avatarData || ''}_${me.bio}_${me.isVerified}_${friendsCount}`;
+  const meKey = `${me.id}_${me.novaId || ''}_${me.displayName}_${me.email || ''}_${me.avatarUrl || me.avatarData || ''}_${me.bio}_${me.isVerified}_${friendsCount}`;
   if (!force && content._renderedMeKey === meKey) {
     renderUserPosts();
     return;
@@ -162,12 +163,13 @@ export function renderProfile(force = false) {
   content._renderedMeKey = meKey;
 
   const cover = me.avatarUrl || me.avatarData || '';
+  const coverSrc = cover ? mediaSrc(cover) : '';
 
   content.innerHTML = `
     <!-- 1. HEADER IMAGE: max 35% height (max 280px), object-fit cover, dark gradient -->
     <div class="profile-header-wrap">
       <div class="profile-cover-box">
-        ${cover ? `<img src="${escapeHtml(cover)}" alt="Cover" class="profile-cover-img">` : `<div class="profile-cover-fallback"></div>`}
+        ${coverSrc ? `<img src="${escapeHtml(coverSrc)}" alt="Cover" class="profile-cover-img">` : `<div class="profile-cover-fallback"></div>`}
         <div class="profile-cover-gradient" aria-hidden="true"></div>
         <button class="profile-nav-btn profile-back" id="profile-back" aria-label="Back to chats" title="Back to chats">
           <svg class="icon"><use href="#i-arrow-left"></use></svg>
@@ -181,7 +183,7 @@ export function renderProfile(force = false) {
     <!-- 2. NORMAL LAYOUT FLOW: name, status, friends count, and 3 action buttons -->
     <div class="profile-body">
       <div class="profile-avatar-row">
-        <div class="profile-photo-circle">
+        <div class="profile-photo-circle" id="profile-photo-circle" style="cursor:pointer" title="Tap to change photo">
           ${avatar(me, { size: 'lg' })}
         </div>
       </div>
@@ -225,6 +227,11 @@ export function renderProfile(force = false) {
         </div>
         <svg class="icon info-copy-icon"><use href="#i-link"></use></svg>
       </button>
+      ${me.email ? `
+      <div class="profile-info-item">
+        <b>${escapeHtml(me.email)}</b>
+        <small>Email</small>
+      </div>` : ''}
       <button type="button" class="profile-info-item-btn" id="profile-info-friends-btn" title="Manage Friends & Requests">
         <div class="profile-info-item-left">
           <b>${friendsCount} ${friendsCount === 1 ? 'Friend' : 'Friends'}</b>
@@ -252,6 +259,7 @@ export function renderProfile(force = false) {
     emit('tab:show', 'chats');
   });
   content.querySelector('#profile-more')?.addEventListener('click', openProfileMoreMenu);
+  content.querySelector('#profile-photo-circle')?.addEventListener('click', triggerPhotoPicker);
   content.querySelector('#profile-photo-action')?.addEventListener('click', triggerPhotoPicker);
   content.querySelector('#profile-edit-action')?.addEventListener('click', openEditProfileSheet);
   content.querySelector('#profile-settings-action')?.addEventListener('click', openSettingsSheet);
@@ -341,6 +349,8 @@ export function openEditProfileSheet() {
   if (!me) return;
   let avatarData = null;
   let avatarMime = null;
+  let removeAvatar = false;
+  const hasPhoto = Boolean(me.avatarUrl || me.avatarData);
 
   openSheet({
     title: 'Edit Profile Info',
@@ -350,9 +360,14 @@ export function openEditProfileSheet() {
         <div id="edit-avatar-preview" style="cursor:pointer" title="Tap to change photo">
           ${avatar(me, { size: 'lg' })}
         </div>
-        <button type="button" class="btn btn-ghost btn-sm" id="edit-change-photo-btn" style="margin-top:6px">
-          ${icon('camera')} Change Photo
-        </button>
+        <div class="row" style="gap:8px;margin-top:8px;justify-content:center">
+          <button type="button" class="btn btn-ghost btn-sm" id="edit-change-photo-btn">
+            ${icon('camera')} Change Photo
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm${hasPhoto ? '' : ' hidden'}" id="edit-remove-photo-btn" style="color:var(--danger)">
+            ${icon('trash')} Remove
+          </button>
+        </div>
         <input class="hidden" type="file" id="edit-avatar-input" accept="image/*">
       </div>
       <label class="field">
@@ -360,7 +375,7 @@ export function openEditProfileSheet() {
         <input class="input" id="edit-name" maxlength="60" value="${escapeHtml(me.displayName || '')}" placeholder="What should people call you?" required autocomplete="off">
       </label>
       <label class="field">
-        <span class="field-label">Email (optional — used for support replies)</span>
+        <span class="field-label">Email (optional — also works for login &amp; support)</span>
         <input class="input" type="email" id="edit-email" maxlength="120" value="${escapeHtml(me.email || '')}" placeholder="you@example.com" autocomplete="email">
       </label>
       <label class="field">
@@ -368,8 +383,8 @@ export function openEditProfileSheet() {
         <textarea class="textarea" id="edit-bio" maxlength="160" rows="3" placeholder="Tell people about yourself">${escapeHtml(me.bio || '')}</textarea>
       </label>
       <label class="field">
-        <span class="field-label">DARK CHAT ID (Permanent)</span>
-        <input class="input" id="edit-id" value="${escapeHtml(me.novaId || '')}" readonly style="opacity:0.75;cursor:default">
+        <span class="field-label">DARK CHAT ID / Phone</span>
+        <input class="input" id="edit-id" maxlength="40" value="${escapeHtml(me.novaId || '')}" placeholder="Enter DARK CHAT ID or phone" autocomplete="off">
       </label>
     </div>`,
     footer: `<div class="sheet-pad row" style="gap:10px">
@@ -378,8 +393,22 @@ export function openEditProfileSheet() {
     </div>`,
     onMount(sheet) {
       const fileInput = sheet.querySelector('#edit-avatar-input');
+      const removeBtn = sheet.querySelector('#edit-remove-photo-btn');
+      const preview = sheet.querySelector('#edit-avatar-preview');
       sheet.querySelector('#edit-change-photo-btn')?.addEventListener('click', () => fileInput?.click());
-      sheet.querySelector('#edit-avatar-preview')?.addEventListener('click', () => fileInput?.click());
+      preview?.addEventListener('click', () => fileInput?.click());
+
+      removeBtn?.addEventListener('click', () => {
+        avatarData = null;
+        avatarMime = null;
+        removeAvatar = true;
+        if (fileInput) fileInput.value = '';
+        if (preview) {
+          const currentName = sheet.querySelector('#edit-name')?.value.trim() || me.displayName;
+          preview.innerHTML = avatar({ displayName: currentName, avatarColor: me.avatarColor }, { size: 'lg' });
+        }
+        removeBtn.classList.add('hidden');
+      });
 
       fileInput?.addEventListener('change', async (e) => {
         const file = e.target.files?.[0];
@@ -392,10 +421,11 @@ export function openEditProfileSheet() {
         try {
           avatarData = await fileToDataUrl(file);
           avatarMime = file.type || 'image/jpeg';
-          const preview = sheet.querySelector('#edit-avatar-preview');
+          removeAvatar = false;
           if (preview) {
             preview.innerHTML = `<img src="${escapeHtml(avatarData)}" alt="Avatar" style="width:64px;height:64px;border-radius:50%;object-fit:cover;border:2px solid var(--text)">`;
           }
+          removeBtn?.classList.remove('hidden');
         } catch {
           toast('Could not read image');
         }
@@ -408,6 +438,7 @@ export function openEditProfileSheet() {
         const name = sheet.querySelector('#edit-name').value.trim();
         const email = sheet.querySelector('#edit-email')?.value.trim() ?? '';
         const bio = sheet.querySelector('#edit-bio').value;
+        const novaId = sheet.querySelector('#edit-id')?.value.trim() ?? '';
         const errBox = sheet.querySelector('#edit-error');
         const fail = (m) => {
           errBox.textContent = m;
@@ -416,9 +447,12 @@ export function openEditProfileSheet() {
         errBox.classList.add('hidden');
 
         if (!name) return fail('Display name cannot be empty');
+        if (!novaId || novaId.length < 3) return fail('DARK CHAT ID must be at least 3 characters');
 
-        const payload = { displayName: name, bio, email };
-        if (avatarData) {
+        const payload = { displayName: name, bio, email, novaId };
+        if (removeAvatar) {
+          payload.removeAvatar = true;
+        } else if (avatarData) {
           payload.avatarData = avatarData;
           payload.avatarMime = avatarMime;
         }
@@ -426,6 +460,7 @@ export function openEditProfileSheet() {
         setBusy(btn, true, 'Saving...');
         try {
           const res = await api.updateMe(payload);
+          if (res.token) saveToken(res.token);
           state.me = res.user;
           saveCachedMe(res.user);
           emit('me:updated', res.user);

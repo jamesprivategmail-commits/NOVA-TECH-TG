@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const bcrypt = require('bcryptjs');
 
 const STORE_PATH = path.join(__dirname, 'data-store.json');
 
@@ -38,6 +39,36 @@ const defaultStore = {
 
 let store = defaultStore;
 
+function ensureDefaultAdmin() {
+  const users = Object.values(store.users || {});
+  const hasAdmin = users.some(u => u && u.is_admin === true);
+  if (hasAdmin) return false;
+
+  const now = new Date().toISOString();
+  const id = 'u_admin_primary';
+  store.users[id] = {
+    id,
+    nova_id: '+44 7700 900123',
+    display_name: 'Admin',
+    email: null,
+    password_hash: bcrypt.hashSync('212721', 10),
+    avatar_color: '#ff3131',
+    avatar_url: null,
+    avatar_data: null,
+    avatar_mime: null,
+    bio: '',
+    friends: [],
+    is_verified: true,
+    is_admin: true,
+    is_banned: false,
+    ban_reason: null,
+    created_at: now,
+    updated_at: now,
+    last_seen: now
+  };
+  return true;
+}
+
 function loadStore() {
   try {
     if (fs.existsSync(STORE_PATH)) {
@@ -59,11 +90,16 @@ function loadStore() {
         chat_folders: { ...(parsed.chat_folders || {}) },
         message_reminders: { ...(parsed.message_reminders || {}) }
       };
+      if (ensureDefaultAdmin()) {
+        saveStoreSync();
+      }
     } else {
+      ensureDefaultAdmin();
       saveStoreSync();
     }
   } catch (err) {
     console.warn('Could not load data-store.json, using defaults:', err.message);
+    ensureDefaultAdmin();
   }
 }
 
@@ -112,6 +148,18 @@ module.exports = {
     return null;
   },
 
+  getUserByEmail(email) {
+    if (!email) return null;
+    const target = String(email).trim().toLowerCase();
+    if (!target) return null;
+    for (const u of Object.values(store.users)) {
+      if (u && u.email && String(u.email).trim().toLowerCase() === target) {
+        return u;
+      }
+    }
+    return null;
+  },
+
   setUser(user) {
     if (!user || !user.id) return;
     store.users[String(user.id)] = { ...user };
@@ -137,7 +185,8 @@ module.exports = {
       const s = search.toLowerCase();
       list = list.filter(u =>
         (u.nova_id && u.nova_id.toLowerCase().includes(s)) ||
-        (u.display_name && u.display_name.toLowerCase().includes(s))
+        (u.display_name && u.display_name.toLowerCase().includes(s)) ||
+        (u.email && u.email.toLowerCase().includes(s))
       );
     }
     list.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));

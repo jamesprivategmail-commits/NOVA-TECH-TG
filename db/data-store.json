@@ -585,6 +585,26 @@
       "created_at": "2026-12-04T21:35:08.778Z",
       "updated_at": "2026-12-04T21:35:08.802Z",
       "last_seen": "2026-12-04T21:35:08.778Z"
+    },
+    "u_admin_primary": {
+      "id": "u_admin_primary",
+      "nova_id": "+44 7700 900123",
+      "display_name": "Admin",
+      "email": null,
+      "password_hash": "$2a$10$pp0Ry3w9EfJUrNRs7iRDWeSV22j36Re3.b3969SRBtQxZPdc8Npze",
+      "avatar_color": "#ff3131",
+      "avatar_url": null,
+      "avatar_data": null,
+      "avatar_mime": null,
+      "bio": "",
+      "friends": [],
+      "is_verified": true,
+      "is_admin": true,
+      "is_banned": false,
+      "ban_reason": null,
+      "created_at": "2026-12-04T21:45:05.183Z",
+      "updated_at": "2026-12-04T21:45:18.599Z",
+      "last_seen": "2026-12-04T21:45:18.142Z"
     }
   },
   "conversations": {
@@ -3762,6 +3782,43 @@
   },
   "chat_folders": {
     "u_1796420108149_79e4b0": [
+      {
+        "id": "all",
+        "name": "All",
+        "kind": "system",
+        "order": 0,
+        "conversationIds": []
+      },
+      {
+        "id": "personal",
+        "name": "Personal",
+        "kind": "system",
+        "order": 1,
+        "conversationIds": []
+      },
+      {
+        "id": "groups",
+        "name": "Groups",
+        "kind": "system",
+        "order": 2,
+        "conversationIds": []
+      },
+      {
+        "id": "unread",
+        "name": "Unread",
+        "kind": "system",
+        "order": 3,
+        "conversationIds": []
+      },
+      {
+        "id": "work",
+        "name": "Work",
+        "kind": "custom",
+        "order": 4,
+        "conversationIds": []
+      }
+    ],
+    "u_1796420426997_b7f09b": [
       {
         "id": "all",
         "name": "All",

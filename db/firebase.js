@@ -364,6 +364,7 @@ async function createUser(userData) {
     id,
     nova_id: (userData.novaId || userData.nova_id).trim().toUpperCase(),
     display_name: (userData.displayName || userData.display_name).trim(),
+    email: userData.email ? String(userData.email).trim() : null,
     password_hash: userData.passwordHash || userData.password_hash,
     avatar_color: userData.avatarColor || userData.avatar_color || '#0A84FF',
     avatar_url: userData.avatarUrl || userData.avatar_url || null,
@@ -470,6 +471,35 @@ async function getUserByNovaId(novaId) {
   return null;
 }
 
+async function getUserByEmail(email) {
+  if (!email) return null;
+  const cached = cacheStore.getUserByEmail(email);
+  if (cached) return cached;
+
+  await ensureInit();
+  if (!firestoreDb) return null;
+  const clean = String(email).trim();
+  const candidates = Array.from(new Set([clean, clean.toLowerCase()]));
+  for (const val of candidates) {
+    try {
+      const q = query(
+        collection(firestoreDb, 'users'),
+        where('email', '==', val),
+        limit(1)
+      );
+      const snap = await getDocs(q);
+      if (!snap.empty) {
+        const u = snap.docs[0].data();
+        cacheStore.setUser(u);
+        return u;
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'users');
+    }
+  }
+  return null;
+}
+
 async function updateUser(id, updates) {
   const mapped = {};
   for (const [k, v] of Object.entries(updates)) {
@@ -477,7 +507,13 @@ async function updateUser(id, updates) {
   }
   mapped.updated_at = new Date().toISOString();
 
-  const updated = cacheStore.updateUser(id, mapped);
+  let updated = cacheStore.updateUser(id, mapped);
+  if (!updated) {
+    const fetched = await getUserById(id);
+    if (fetched) {
+      updated = cacheStore.updateUser(id, mapped);
+    }
+  }
 
   await ensureInit();
   if (firestoreDb && updated) {
@@ -3497,6 +3533,7 @@ module.exports = {
   getUserById,
   getUsersByIds,
   getUserByNovaId,
+  getUserByEmail,
   updateUser,
   getAllUsers,
   getUserCount,

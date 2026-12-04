@@ -6,6 +6,7 @@ const {
   createUser,
   getUserById,
   getUserByNovaId,
+  getUserByEmail,
   updateUser,
   uploadToStorage,
   getFriendsCount
@@ -83,18 +84,22 @@ router.post('/signup', async (req, res) => {
 router.post('/login', async (req, res) => {
   try {
     const { novaId, password, twoFactorPin } = req.body;
-    if (!novaId || !password) return res.status(400).json({ error: 'DARK CHAT ID and password are required' });
+    if (!novaId || !password) return res.status(400).json({ error: 'DARK CHAT ID (or email) and password are required' });
 
-    const cleanId = novaId.trim().toUpperCase();
-    const user = await getUserByNovaId(cleanId);
-    if (!user) return res.status(401).json({ error: 'Wrong DARK CHAT ID or password' });
+    const rawIdentifier = String(novaId).trim();
+    const cleanId = rawIdentifier.toUpperCase();
+    let user = await getUserByNovaId(cleanId);
+    if (!user && rawIdentifier.includes('@')) {
+      user = await getUserByEmail(rawIdentifier);
+    }
+    if (!user) return res.status(401).json({ error: 'Wrong DARK CHAT ID, email, or password' });
 
     let ok = false;
     if (user.password_hash) {
       ok = await bcrypt.compare(password, user.password_hash);
     }
 
-    if (!ok) return res.status(401).json({ error: 'Wrong DARK CHAT ID or password' });
+    if (!ok) return res.status(401).json({ error: 'Wrong DARK CHAT ID, email, or password' });
 
     if (user.is_banned) {
       return res.status(403).json({ error: user.ban_reason ? `Account banned: ${user.ban_reason}` : 'Your account has been banned.' });
@@ -144,10 +149,10 @@ router.get('/me', requireAuth, async (req, res) => {
   }
 });
 
-// PUT /api/auth/me { displayName, bio, email, avatarData, avatarMime } - edit profile
+// PUT /api/auth/me { displayName, bio, email, novaId, avatarData, avatarMime, removeAvatar } - edit profile
 router.put('/me', requireAuth, async (req, res) => {
   try {
-    const { displayName, bio, email, avatarData, avatarMime } = req.body;
+    const { displayName, bio, email, novaId, avatarData, avatarMime, removeAvatar } = req.body;
     const updates = {};
 
     if (displayName !== undefined) {
@@ -163,18 +168,44 @@ router.put('/me', requireAuth, async (req, res) => {
       if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
         return res.status(400).json({ error: 'Please enter a valid email address' });
       }
+      if (cleanEmail) {
+        const existingByEmail = await getUserByEmail(cleanEmail);
+        if (existingByEmail && String(existingByEmail.id) !== String(req.user.id)) {
+          return res.status(409).json({ error: 'That email is already in use by another account' });
+        }
+      }
       updates.email = cleanEmail || null;
     }
-    if (avatarData) {
-      const uploaded = await uploadToStorage({
-        data: avatarData,
-        mimeType: avatarMime || 'image/jpeg',
-        filename: `avatar_${req.user.id}.jpg`,
-        userId: req.user.id
-      });
-      updates.avatar_url = uploaded.url;
-      updates.avatar_data = uploaded.url;
-      updates.avatar_mime = uploaded.mimeType;
+    if (novaId !== undefined) {
+      const cleanNovaId = String(novaId || '').trim().toUpperCase();
+      if (!cleanNovaId) {
+        return res.status(400).json({ error: 'DARK CHAT ID cannot be empty' });
+      }
+      if (cleanNovaId.length < 3 || cleanNovaId.length > 40) {
+        return res.status(400).json({ error: 'DARK CHAT ID must be 3 to 40 characters' });
+      }
+      const existingById = await getUserByNovaId(cleanNovaId);
+      if (existingById && String(existingById.id) !== String(req.user.id)) {
+        return res.status(409).json({ error: 'That DARK CHAT ID is already in use' });
+      }
+      updates.nova_id = cleanNovaId;
+    }
+    if (removeAvatar === true || avatarData === null) {
+      updates.avatar_url = null;
+      updates.avatar_data = null;
+      updates.avatar_mime = null;
+    } else if (avatarData) {
+      if (typeof avatarData === 'string' && !avatarData.startsWith('/api/storage/files/')) {
+        const uploaded = await uploadToStorage({
+          data: avatarData,
+          mimeType: avatarMime || 'image/jpeg',
+          filename: `avatar_${req.user.id}.jpg`,
+          userId: req.user.id
+        });
+        updates.avatar_url = uploaded.url;
+        updates.avatar_data = uploaded.url;
+        updates.avatar_mime = uploaded.mimeType;
+      }
     }
 
     if (Object.keys(updates).length === 0) {
@@ -182,12 +213,17 @@ router.put('/me', requireAuth, async (req, res) => {
     }
 
     const updated = await updateUser(req.user.id, updates);
+    if (!updated) {
+      return res.status(404).json({ error: 'Account not found' });
+    }
     const friendsCount = await getFriendsCount(updated.id);
     const pub = publicUser(updated, { friendsCount });
+    const token = sign(updated);
+    setSessionCookie(res, token);
     // Broadcast live profile update to all connected clients without leaking private friendsCount
     const broadcastPub = publicUser(updated);
     req.app.get('io')?.emit('user:profile-updated', { user: broadcastPub });
-    res.json({ user: pub });
+    res.json({ token, user: pub });
   } catch (err) {
     console.error('Update profile error:', err);
     res.status(500).json({ error: 'Failed to update profile' });

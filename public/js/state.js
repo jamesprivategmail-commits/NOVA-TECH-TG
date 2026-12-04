@@ -195,5 +195,10 @@ export function emit(event, detail) {
 
 // Auto-sync cached profile into localStorage whenever me is updated
 on('me:updated', (user) => {
-  if (user) saveCachedMe(user);
+  if (user) {
+    const merged = state.me && String(state.me.id) === String(user.id)
+      ? { ...state.me, ...user }
+      : user;
+    saveCachedMe(merged);
+  }
 });

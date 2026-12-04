@@ -97,6 +97,12 @@ export function disconnectSocket() {
   state.socketReady = false;
 }
 
+export function updateSocketToken(token) {
+  if (socket && token) {
+    socket.auth = { token };
+  }
+}
+
 export function joinConversation(conversationId) {
   if (socket) socket.emit('conversation:join', { conversationId });
 }

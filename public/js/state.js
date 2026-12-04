@@ -94,10 +94,15 @@ export function clearSession() {
   state.activeFolderId = 'all';
   state.reminders = [];
   state.viewOnceComposer = false;
+  state.settings = { privacySettings: {}, blockedUserIds: [] };
   state.readAt = {};
   state.unread = {};
   writeJson(READ_KEY, {});
   writeJson(UNREAD_KEY, {});
+  try {
+    localStorage.removeItem('darkchat_wallpaper_global');
+    localStorage.removeItem('darkchat_wallpapers_by_conv');
+  } catch { /* ignore */ }
 }
 
 export function markRead(conversationId, timestamp) {

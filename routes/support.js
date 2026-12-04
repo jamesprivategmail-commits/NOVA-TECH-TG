@@ -15,11 +15,11 @@ const {
 } = require('../db/firebase');
 const { requireAuth, getTokenFromRequest } = require('../middleware/auth');
 const { requireAdmin } = require('../middleware/admin');
-const { sendSupportEmail } = require('../services/mailer');
+const { buildSupportEmailDraft, sendSupportEmail } = require('../services/mailer');
 
 const router = express.Router();
 
-const CONFIRMATION_MESSAGE = 'Your report has been submitted successfully. Our support team will review it.';
+const CONFIRMATION_MESSAGE = 'Your report was saved and your email message is ready. Open your Gmail or Email app to send it.';
 
 async function resolveOptionalAuth(req) {
   const token = getTokenFromRequest(req);
@@ -177,6 +177,7 @@ router.post('/', async (req, res) => {
       priority: normalizedType === 'account_security' ? 'high' : priority
     });
 
+    const emailDraft = buildSupportEmailDraft(ticket);
     const emailResult = await sendSupportEmail(ticket, mailAttachments);
     const finalized = await updateSupportTicket(ticket.id, {
       email_delivery_status: emailResult.status,
@@ -185,9 +186,16 @@ router.post('/', async (req, res) => {
       email_delivery_note: emailResult.detail || null
     });
 
+    const requiresClientEmail = emailResult.status !== 'sent';
+    const responseMessage = requiresClientEmail
+      ? CONFIRMATION_MESSAGE
+      : 'Your report has been submitted and emailed to our support team.';
+
     res.status(201).json({
       ok: true,
-      message: CONFIRMATION_MESSAGE,
+      message: responseMessage,
+      requiresClientEmail,
+      emailDraft,
       ticket: finalized || ticket
     });
   } catch (err) {

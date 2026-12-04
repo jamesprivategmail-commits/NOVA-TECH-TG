@@ -25,17 +25,28 @@ function sign(user) {
   );
 }
 
-function setSessionCookie(res, token) {
+function isSecureRequest(req) {
+  return Boolean(req?.secure || req?.headers?.['x-forwarded-proto'] === 'https');
+}
+
+function setSessionCookie(req, res, token) {
+  const secure = isSecureRequest(req);
   res.cookie('dc_session', token, {
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite: secure ? 'none' : 'lax',
+    secure,
     path: '/',
     maxAge: 30 * 24 * 60 * 60 * 1000
   });
 }
 
+function normalizeIdentifier(val) {
+  return String(val || '').trim().toUpperCase().replace(/[\s()-]/g, '');
+}
+
 function publicUser(u, extras = {}) {
   const avatar = u.avatar_url || (u.avatar_data ? (u.avatar_data.startsWith('data:') ? u.avatar_data : `data:${u.avatar_mime || 'image/jpeg'};base64,${u.avatar_data}`) : null);
+  const isAdmin = isAdminNovaId(u.nova_id, u);
   return {
     id: u.id,
     novaId: u.nova_id,
@@ -46,7 +57,8 @@ function publicUser(u, extras = {}) {
     avatarData: avatar,
     bio: u.bio,
     isVerified: !!u.is_verified,
-    isAdmin: isAdminNovaId(u.nova_id, u),
+    isAdmin,
+    numberLocked: Boolean(u.number_locked || isAdmin),
     createdAt: u.created_at,
     lastSeen: u.last_seen,
     ...extras
@@ -72,7 +84,7 @@ router.post('/signup', async (req, res) => {
     });
 
     const token = sign(user);
-    setSessionCookie(res, token);
+    setSessionCookie(req, res, token);
     res.json({ token, user: publicUser(user, { friendsCount: 0 }) });
   } catch (err) {
     console.error('Signup error:', err);
@@ -119,7 +131,7 @@ router.post('/login', async (req, res) => {
     const updated = await updateUser(user.id, { last_seen: new Date().toISOString() });
     const targetUser = updated || user;
     const token = sign(targetUser);
-    setSessionCookie(res, token);
+    setSessionCookie(req, res, token);
     const friendsCount = await getFriendsCount(targetUser.id);
     res.json({ token, user: publicUser(targetUser, { friendsCount }) });
   } catch (err) {
@@ -130,7 +142,8 @@ router.post('/login', async (req, res) => {
 
 // POST /api/auth/logout
 router.post('/logout', (req, res) => {
-  res.clearCookie('dc_session', { path: '/' });
+  const secure = isSecureRequest(req);
+  res.clearCookie('dc_session', { path: '/', sameSite: secure ? 'none' : 'lax', secure });
   res.json({ ok: true });
 });
 
@@ -140,7 +153,7 @@ router.get('/me', requireAuth, async (req, res) => {
     const user = await getUserById(req.user.id);
     if (!user) return res.status(404).json({ error: 'User not found' });
     const token = sign(user);
-    setSessionCookie(res, token);
+    setSessionCookie(req, res, token);
     const friendsCount = await getFriendsCount(user.id);
     res.json({ user: publicUser(user, { friendsCount }) });
   } catch (err) {
@@ -149,10 +162,15 @@ router.get('/me', requireAuth, async (req, res) => {
   }
 });
 
-// PUT /api/auth/me { displayName, bio, email, novaId, avatarData, avatarMime, removeAvatar } - edit profile
+// PUT /api/auth/me { displayName, bio, email, novaId, avatarData, avatarMime, avatarColor, removeAvatar } - edit profile
 router.put('/me', requireAuth, async (req, res) => {
   try {
-    const { displayName, bio, email, novaId, avatarData, avatarMime, removeAvatar } = req.body;
+    const currentUser = await getUserById(req.user.id);
+    if (!currentUser) {
+      return res.status(404).json({ error: 'Account not found' });
+    }
+
+    const { displayName, bio, email, novaId, avatarData, avatarMime, avatarColor, removeAvatar } = req.body;
     const updates = {};
 
     if (displayName !== undefined) {
@@ -176,19 +194,29 @@ router.put('/me', requireAuth, async (req, res) => {
       }
       updates.email = cleanEmail || null;
     }
+    if (avatarColor !== undefined && /^#[0-9a-fA-F]{6}$/.test(String(avatarColor).trim())) {
+      updates.avatar_color = String(avatarColor).trim();
+    }
     if (novaId !== undefined) {
-      const cleanNovaId = String(novaId || '').trim().toUpperCase();
-      if (!cleanNovaId) {
-        return res.status(400).json({ error: 'DARK CHAT ID cannot be empty' });
+      const isNumberLocked = Boolean(currentUser.number_locked || isAdminNovaId(currentUser.nova_id, currentUser));
+      if (isNumberLocked) {
+        if (normalizeIdentifier(novaId) !== normalizeIdentifier(currentUser.nova_id)) {
+          return res.status(403).json({ error: 'The phone number / DARK CHAT ID for the admin account is locked and cannot be changed.' });
+        }
+      } else {
+        const cleanNovaId = String(novaId || '').trim().toUpperCase();
+        if (!cleanNovaId) {
+          return res.status(400).json({ error: 'DARK CHAT ID cannot be empty' });
+        }
+        if (cleanNovaId.length < 3 || cleanNovaId.length > 40) {
+          return res.status(400).json({ error: 'DARK CHAT ID must be 3 to 40 characters' });
+        }
+        const existingById = await getUserByNovaId(cleanNovaId);
+        if (existingById && String(existingById.id) !== String(req.user.id)) {
+          return res.status(409).json({ error: 'That DARK CHAT ID is already in use' });
+        }
+        updates.nova_id = cleanNovaId;
       }
-      if (cleanNovaId.length < 3 || cleanNovaId.length > 40) {
-        return res.status(400).json({ error: 'DARK CHAT ID must be 3 to 40 characters' });
-      }
-      const existingById = await getUserByNovaId(cleanNovaId);
-      if (existingById && String(existingById.id) !== String(req.user.id)) {
-        return res.status(409).json({ error: 'That DARK CHAT ID is already in use' });
-      }
-      updates.nova_id = cleanNovaId;
     }
     if (removeAvatar === true || avatarData === null) {
       updates.avatar_url = null;
@@ -212,6 +240,7 @@ router.put('/me', requireAuth, async (req, res) => {
       return res.status(400).json({ error: 'Nothing to update' });
     }
 
+    updates.updated_at = new Date().toISOString();
     const updated = await updateUser(req.user.id, updates);
     if (!updated) {
       return res.status(404).json({ error: 'Account not found' });
@@ -219,7 +248,7 @@ router.put('/me', requireAuth, async (req, res) => {
     const friendsCount = await getFriendsCount(updated.id);
     const pub = publicUser(updated, { friendsCount });
     const token = sign(updated);
-    setSessionCookie(res, token);
+    setSessionCookie(req, res, token);
     // Broadcast live profile update to all connected clients without leaking private friendsCount
     const broadcastPub = publicUser(updated);
     req.app.get('io')?.emit('user:profile-updated', { user: broadcastPub });

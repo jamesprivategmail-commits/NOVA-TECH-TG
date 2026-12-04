@@ -7,6 +7,7 @@ import {
 import { openSettingsSheet } from './settings.js';
 import { postHtml, wirePostCards } from './posts.js';
 import { openReportUserSheet } from './support.js';
+import { updateSocketToken } from './socket.js';
 
 export function initProfile() {
   on('me:updated', () => renderProfile(true));
@@ -87,9 +88,14 @@ function openPhotoPreviewSheet(dataUrl, mime) {
         setBusy(btn, true, 'Saving...');
         try {
           const res = await api.updateMe({ avatarData: dataUrl, avatarMime: mime });
-          if (res.token) saveToken(res.token);
+          if (res.token) {
+            saveToken(res.token);
+            updateSocketToken(res.token);
+          }
           state.me = res.user;
           saveCachedMe(res.user);
+          const pc = $('#profile-content');
+          if (pc) pc._renderedMeKey = '';
           emit('me:updated', res.user);
           closeSheet();
           toast('Profile photo updated!', 'success');
@@ -351,6 +357,7 @@ export function openEditProfileSheet() {
   let avatarMime = null;
   let removeAvatar = false;
   const hasPhoto = Boolean(me.avatarUrl || me.avatarData);
+  const numberLocked = Boolean(me.numberLocked || me.isAdmin);
 
   openSheet({
     title: 'Edit Profile Info',
@@ -383,8 +390,9 @@ export function openEditProfileSheet() {
         <textarea class="textarea" id="edit-bio" maxlength="160" rows="3" placeholder="Tell people about yourself">${escapeHtml(me.bio || '')}</textarea>
       </label>
       <label class="field">
-        <span class="field-label">DARK CHAT ID / Phone</span>
-        <input class="input" id="edit-id" maxlength="40" value="${escapeHtml(me.novaId || '')}" placeholder="Enter DARK CHAT ID or phone" autocomplete="off">
+        <span class="field-label">DARK CHAT ID / Phone${numberLocked ? ' (locked)' : ''}</span>
+        <input class="input" id="edit-id" maxlength="40" value="${escapeHtml(me.novaId || '')}" placeholder="Enter DARK CHAT ID or phone" autocomplete="off" ${numberLocked ? 'readonly disabled style="opacity:0.7;cursor:not-allowed"' : ''}>
+        ${numberLocked ? '<small class="muted" style="font-size:12px">Your admin number is permanently locked and cannot be changed. Everything else on your account is editable.</small>' : ''}
       </label>
     </div>`,
     footer: `<div class="sheet-pad row" style="gap:10px">
@@ -447,9 +455,12 @@ export function openEditProfileSheet() {
         errBox.classList.add('hidden');
 
         if (!name) return fail('Display name cannot be empty');
-        if (!novaId || novaId.length < 3) return fail('DARK CHAT ID must be at least 3 characters');
+        if (!numberLocked && (!novaId || novaId.length < 3)) return fail('DARK CHAT ID must be at least 3 characters');
 
-        const payload = { displayName: name, bio, email, novaId };
+        const payload = { displayName: name, bio, email };
+        if (!numberLocked) {
+          payload.novaId = novaId;
+        }
         if (removeAvatar) {
           payload.removeAvatar = true;
         } else if (avatarData) {
@@ -460,9 +471,14 @@ export function openEditProfileSheet() {
         setBusy(btn, true, 'Saving...');
         try {
           const res = await api.updateMe(payload);
-          if (res.token) saveToken(res.token);
+          if (res.token) {
+            saveToken(res.token);
+            updateSocketToken(res.token);
+          }
           state.me = res.user;
           saveCachedMe(res.user);
+          const pc = $('#profile-content');
+          if (pc) pc._renderedMeKey = '';
           emit('me:updated', res.user);
           closeSheet();
           toast('Profile updated', 'success');

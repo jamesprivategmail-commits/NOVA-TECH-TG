@@ -160,7 +160,14 @@ async function syncRecentFromFirestore() {
     const cSnap = await getDocs(query(collection(firestoreDb, 'conversations'), limit(300)));
     for (const d of cSnap.docs) {
       const c = d.data();
-      if (c && c.id) cacheStore.setConversation(c);
+      if (c && c.id) {
+        const existing = cacheStore.getConversationById(c.id);
+        const existingTs = new Date(existing?.last_message_at || existing?.updated_at || existing?.created_at || 0).getTime();
+        const remoteTs = new Date(c.last_message_at || c.updated_at || c.created_at || 0).getTime();
+        if (!existing || remoteTs > existingTs) {
+          cacheStore.setConversation(c);
+        }
+      }
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'conversations');
@@ -170,7 +177,9 @@ async function syncRecentFromFirestore() {
     const pSnap = await getDocs(query(collection(firestoreDb, 'posts'), orderBy('created_at', 'desc'), limit(100)));
     for (const d of pSnap.docs) {
       const p = d.data();
-      if (p && p.id) cacheStore.addPost(p);
+      if (p && p.id && !cacheStore.getPostById(p.id)) {
+        cacheStore.addPost(p);
+      }
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'posts');
@@ -377,14 +386,20 @@ async function createUser(userData) {
     avatar_mime: userData.avatarMime || userData.avatar_mime || null,
     bio: userData.bio || '',
     friends: Array.isArray(userData.friends) ? userData.friends.map(String) : [],
+    following: Array.isArray(userData.following) ? userData.following.map(String) : [],
+    blocked_user_ids: Array.isArray(userData.blockedUserIds || userData.blocked_user_ids) ? (userData.blockedUserIds || userData.blocked_user_ids).map(String) : [],
+    privacy_settings: userData.privacySettings || userData.privacy_settings || {},
     is_verified: !!userData.isVerified || !!userData.is_verified,
     is_admin: !!userData.isAdmin || !!userData.is_admin,
+    number_locked: !!userData.numberLocked || !!userData.number_locked,
     is_banned: !!userData.isBanned || !!userData.is_banned,
     ban_reason: userData.banReason || userData.ban_reason || null,
     created_at: userData.createdAt || now,
     updated_at: userData.updatedAt || now,
     last_seen: userData.lastSeen || now
   };
+
+  negativeUserCache.delete(String(id));
 
   // 1. Immediately store in local cache
   cacheStore.setUser(user);
@@ -680,9 +695,10 @@ async function getDarkPairReply(content, userId) {
 }
 
 async function deleteUser(id) {
+  negativeUserCache.add(String(id));
   cacheStore.deleteUser(id);
   await ensureInit();
-  if (firestoreDb) {
+  if (firestoreDb && firebaseAuth?.currentUser) {
     deleteDoc(doc(firestoreDb, 'users', String(id))).catch(err => {
       handleFirestoreError(err, OperationType.DELETE, `users/${id}`);
     });
@@ -765,7 +781,7 @@ async function getConversationsForUser(userId) {
   await ensureDarkPairConversation(userId);
 
   await ensureInit();
-  if (firestoreDb && userId) {
+  if (firestoreDb && firebaseAuth?.currentUser && userId) {
     try {
       const q = query(
         collection(firestoreDb, 'conversations'),
@@ -774,7 +790,14 @@ async function getConversationsForUser(userId) {
       const snap = await getDocs(q);
       for (const d of snap.docs) {
         const c = d.data();
-        if (c && c.id) cacheStore.setConversation(c);
+        if (c && c.id) {
+          const existing = cacheStore.getConversationById(c.id);
+          const existingTs = new Date(existing?.last_message_at || existing?.updated_at || existing?.created_at || 0).getTime();
+          const remoteTs = new Date(c.last_message_at || c.updated_at || c.created_at || 0).getTime();
+          if (!existing || remoteTs > existingTs) {
+            cacheStore.setConversation(c);
+          }
+        }
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.LIST, 'conversations');
@@ -1286,7 +1309,7 @@ setInterval(() => {
 
 async function getMessages(convId, { limitCount = 50, beforeTime = null, userId = null } = {}) {
   await ensureInit();
-  if (firestoreDb && convId) {
+  if (firestoreDb && firebaseAuth?.currentUser && convId) {
     try {
       let q;
       if (beforeTime) {
@@ -1307,7 +1330,9 @@ async function getMessages(convId, { limitCount = 50, beforeTime = null, userId 
       if (!snap.empty) {
         for (const d of snap.docs) {
           const data = d.data();
-          if (data && data.id) cacheStore.addMessage(convId, data);
+          if (data && data.id && !cacheStore.getMessageById(convId, data.id)) {
+            cacheStore.addMessage(convId, data);
+          }
         }
       }
     } catch (err) {
@@ -1882,7 +1907,7 @@ async function createPost({ userId, caption, imageUrl, imageMime, mediaItems = [
 
 async function getPosts(currentUserId, limitCount = 50, feedType = 'for-you') {
   await ensureInit();
-  if (firestoreDb) {
+  if (firestoreDb && firebaseAuth?.currentUser) {
     try {
       const snap = await getDocs(query(
         collection(firestoreDb, 'posts'),
@@ -1892,7 +1917,9 @@ async function getPosts(currentUserId, limitCount = 50, feedType = 'for-you') {
       if (!snap.empty) {
         for (const d of snap.docs) {
           const p = d.data();
-          if (p && p.id) cacheStore.addPost(p);
+          if (p && p.id && !cacheStore.getPostById(p.id)) {
+            cacheStore.addPost(p);
+          }
         }
       }
     } catch (err) {

@@ -5,7 +5,7 @@ import {
   $, icon, escapeHtml, timeAgo, toast, openSheet, closeSheet, setBusy, fileToDataUrl
 } from './ui.js';
 
-const CONFIRMATION_TEXT = 'Your report has been submitted successfully. Our support team will review it.';
+const CONFIRMATION_TEXT = 'Your report was saved and your email message is ready. Open your Gmail or Email app to send it.';
 const SUPPORT_EMAIL = 'mrdarkhexsupport@gmail.com';
 
 const STATUS_BADGE = {
@@ -15,22 +15,93 @@ const STATUS_BADGE = {
   dismissed: { label: 'Dismissed', cls: 'status-dismissed' }
 };
 
-function showSupportConfirmation(message = CONFIRMATION_TEXT) {
-  toast(message, 'success');
+function buildFallbackEmailDraft(ticket) {
+  const to = SUPPORT_EMAIL;
+  const subject = `[DARK CHAT Support · ${ticket?.type_label || ticket?.category || 'Support'}] ${ticket?.subject || 'New Submission'}`;
+  const body = [
+    'DARK CHAT — Support & Reporting Notification',
+    '===========================================',
+    `Ticket ID: ${ticket?.id || 'N/A'}`,
+    `Type: ${ticket?.type_label || ticket?.type || 'Support'}`,
+    `Category: ${ticket?.category || 'General'}`,
+    `DARK CHAT ID: ${ticket?.submitter_nova_id || state.me?.novaId || 'N/A'}`,
+    `Contact Email: ${ticket?.contact_email || state.me?.email || 'Not provided'}`,
+    '',
+    'Description / Details:',
+    ticket?.description || ''
+  ].join('\n');
+  const urlBody = body.length > 1600 ? body.slice(0, 1597) + '...' : body;
+  return {
+    to,
+    subject,
+    body,
+    mailtoUrl: `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(urlBody)}`,
+    gmailUrl: `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(to)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(urlBody)}`
+  };
+}
+
+function showSupportConfirmation(payload = {}) {
+  const opts = typeof payload === 'string' ? { message: payload } : (payload || {});
+  const message = opts.message || CONFIRMATION_TEXT;
+  const ticket = opts.ticket || null;
+  const draft = opts.emailDraft || buildFallbackEmailDraft(ticket);
+  const needsClientSend = opts.requiresClientEmail !== false;
+  const evidenceCount = Array.isArray(ticket?.evidence) ? ticket.evidence.length : 0;
+
+  toast(needsClientSend ? 'Support message generated — tap Open Gmail / Email App to send' : message, 'success');
   openSheet({
-    title: 'Report Submitted',
-    body: `<div class="sheet-pad center stack" style="text-align:center;align-items:center;gap:12px;padding:24px 18px">
-      <div style="width:56px;height:56px;border-radius:50%;background:rgba(48,209,88,0.16);color:#30d158;display:grid;place-items:center">
-        ${icon('check-check')}
+    title: needsClientSend ? 'Send via Your Gmail / Email App' : 'Report Submitted',
+    body: `<div class="sheet-pad stack" style="gap:12px">
+      <div class="support-intro-card" style="display:flex;gap:10px;align-items:flex-start">
+        <div style="width:36px;height:36px;flex:0 0 36px;border-radius:50%;background:rgba(48,209,88,0.16);color:#30d158;display:grid;place-items:center">
+          ${icon(needsClientSend ? 'send' : 'check-check')}
+        </div>
+        <div class="stack" style="gap:3px">
+          <b style="color:var(--text)">${escapeHtml(needsClientSend ? 'Ready to send to Support' : 'Sent & logged')}</b>
+          <span style="font-size:12.5px;line-height:1.45">${escapeHtml(message)}</span>
+        </div>
       </div>
-      <div style="font-size:16px;font-weight:700;line-height:1.45">${escapeHtml(message)}</div>
-      <div class="muted" style="font-size:12.5px;max-width:320px;line-height:1.5">
-        Sent to official DARK CHAT Support (${escapeHtml(SUPPORT_EMAIL)}).
+      <div class="support-ticket-card" style="gap:8px">
+        <div class="row" style="justify-content:space-between;align-items:center;gap:8px">
+          <span class="field-label" style="margin:0">Generated Email Message</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="sup-copy-email">${icon('copy')} Copy Message</button>
+        </div>
+        <div style="font-size:12px;color:var(--muted)"><b>To:</b> ${escapeHtml(draft.to)}</div>
+        <div style="font-size:12px;color:var(--muted);word-break:break-word"><b>Subject:</b> ${escapeHtml(draft.subject)}</div>
+        <textarea class="textarea" id="sup-generated-body" rows="7" readonly style="font-size:12px;line-height:1.45">${escapeHtml(draft.body)}</textarea>
+        ${evidenceCount > 0 ? `<div style="font-size:11.5px;color:var(--muted)">Note: ${evidenceCount} screenshot(s) were saved to ticket #${escapeHtml(ticket.id)}. Attach them in your Gmail compose window if needed.</div>` : ''}
+      </div>
+      <div class="stack" style="gap:8px">
+        <a class="btn btn-primary btn-block" id="sup-open-mailto" href="${escapeHtml(draft.mailtoUrl)}" style="text-decoration:none">${icon('send')} Open Gmail / Email App</a>
+        <div class="row" style="gap:8px">
+          <a class="btn btn-ghost grow" id="sup-open-gmail-web" href="${escapeHtml(draft.gmailUrl)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Open Gmail Web</a>
+          <button type="button" class="btn btn-ghost grow" id="sup-copy-to">Copy Support Email</button>
+        </div>
       </div>
     </div>`,
-    footer: `<div class="sheet-pad"><button type="button" class="btn btn-primary btn-block" id="support-ok-close">Done</button></div>`,
+    footer: `<div class="sheet-pad"><button type="button" class="btn btn-ghost btn-block" id="support-ok-close">Done</button></div>`,
     onMount(sheet) {
       sheet.querySelector('#support-ok-close')?.addEventListener('click', closeSheet);
+      sheet.querySelector('#sup-copy-email')?.addEventListener('click', async () => {
+        const fullText = `To: ${draft.to}\nSubject: ${draft.subject}\n\n${draft.body}`;
+        try {
+          await navigator.clipboard.writeText(fullText);
+          toast('Generated support message copied', 'success');
+        } catch {
+          const box = sheet.querySelector('#sup-generated-body');
+          box?.focus();
+          box?.select();
+          toast('Select and copy the message text above');
+        }
+      });
+      sheet.querySelector('#sup-copy-to')?.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(draft.to);
+          toast(`Copied ${draft.to}`, 'success');
+        } catch {
+          toast(draft.to);
+        }
+      });
     }
   });
 }
@@ -90,7 +161,7 @@ export function openSupportHub({ defaultTab = 'contact_support', guestMode = fal
           <div id="support-form-error" class="alert alert-error hidden"></div>
           <div class="support-intro-card">
             <b>${escapeHtml(titleText)}</b>
-            <small>All submissions are securely logged and sent to <b>${escapeHtml(SUPPORT_EMAIL)}</b>.</small>
+            <small>Generates a ready-to-send message for <b>${escapeHtml(SUPPORT_EMAIL)}</b> so you can send it straight from your Gmail or email app.</small>
           </div>
           ${!isSignedIn || activeTab === 'account_security' ? `
             <label class="field">
@@ -126,7 +197,7 @@ export function openSupportHub({ defaultTab = 'contact_support', guestMode = fal
               <div id="sup-shots-preview" class="support-shots-grid"></div>
             </div>
           ` : ''}
-          <button type="button" class="btn btn-primary btn-block" id="sup-submit-btn">${icon('send')} Submit to Support</button>
+          <button type="button" class="btn btn-primary btn-block" id="sup-submit-btn">${icon('send')} Generate Support Email</button>
         `;
 
         const shotInput = bodyEl.querySelector('#sup-shot-input');
@@ -200,7 +271,7 @@ export function openSupportHub({ defaultTab = 'contact_support', guestMode = fal
               evidence: screenshots
             });
             closeSheet();
-            showSupportConfirmation(res.message || CONFIRMATION_TEXT);
+            showSupportConfirmation(res);
           } catch (err) {
             errBox.textContent = err instanceof ApiError ? err.message : 'Could not submit report. Please try again.';
             errBox.classList.remove('hidden');
@@ -270,7 +341,7 @@ export function openReportUserSheet(targetUser) {
         <div id="rep-user-err" class="alert alert-error hidden"></div>
         <div class="support-intro-card">
           <b>Reporting ${escapeHtml(displayName)} ${targetNovaId ? `(${escapeHtml(targetNovaId)})` : ''}</b>
-          <small>Reports are reviewed confidentially and sent to ${escapeHtml(SUPPORT_EMAIL)}.</small>
+          <small>Generates a formatted report email for ${escapeHtml(SUPPORT_EMAIL)} to send from your Gmail or email app.</small>
         </div>
         <label class="field">
           <span class="field-label">Reason</span>
@@ -356,7 +427,7 @@ export function openReportUserSheet(targetUser) {
             evidence
           });
           closeSheet();
-          showSupportConfirmation(res.message || CONFIRMATION_TEXT);
+          showSupportConfirmation(res);
         } catch (err) {
           errBox.textContent = err.message || 'Could not submit user report';
           errBox.classList.remove('hidden');
@@ -434,7 +505,7 @@ export function openReportMessageSheet(msg, conv) {
             contactEmail: state.me?.email || ''
           });
           closeSheet();
-          showSupportConfirmation(res.message || CONFIRMATION_TEXT);
+          showSupportConfirmation(res);
         } catch (err) {
           errBox.textContent = err.message || 'Could not submit message report';
           errBox.classList.remove('hidden');

@@ -50,7 +50,7 @@ function ensureDefaultAdmin() {
     id,
     nova_id: '+44 7700 900123',
     display_name: 'Admin',
-    email: 'hellomrman349@gmail.com',
+    email: null,
     password_hash: bcrypt.hashSync('21272127', 10),
     avatar_color: '#ff3131',
     avatar_url: null,
@@ -58,8 +58,12 @@ function ensureDefaultAdmin() {
     avatar_mime: null,
     bio: '',
     friends: [],
+    following: [],
+    blocked_user_ids: [],
+    privacy_settings: {},
     is_verified: true,
     is_admin: true,
+    number_locked: true,
     is_banned: false,
     ban_reason: null,
     created_at: now,
@@ -104,20 +108,46 @@ function loadStore() {
 }
 
 let saveTimeout = null;
-function scheduleSave() {
-  if (saveTimeout) clearTimeout(saveTimeout);
-  saveTimeout = setTimeout(() => {
-    saveStoreSync();
-  }, 300);
-}
+let storeDirty = false;
 
 function saveStoreSync() {
+  if (saveTimeout) {
+    clearTimeout(saveTimeout);
+    saveTimeout = null;
+  }
   try {
-    fs.writeFileSync(STORE_PATH, JSON.stringify(store, null, 2), 'utf8');
+    const tmpPath = `${STORE_PATH}.tmp`;
+    const payload = JSON.stringify(store, null, 2);
+    fs.writeFileSync(tmpPath, payload, 'utf8');
+    fs.renameSync(tmpPath, STORE_PATH);
+    storeDirty = false;
   } catch (err) {
-    console.error('Failed to save data-store.json:', err.message);
+    try {
+      fs.writeFileSync(STORE_PATH, JSON.stringify(store, null, 2), 'utf8');
+      storeDirty = false;
+    } catch (fallbackErr) {
+      console.error('Failed to save data-store.json:', fallbackErr.message || err.message);
+    }
   }
 }
+
+function scheduleSave() {
+  storeDirty = true;
+  saveStoreSync();
+}
+
+function flushSave() {
+  if (saveTimeout) {
+    clearTimeout(saveTimeout);
+    saveTimeout = null;
+  }
+  if (storeDirty) {
+    saveStoreSync();
+  }
+}
+
+process.once('beforeExit', flushSave);
+process.once('exit', flushSave);
 
 loadStore();
 
@@ -125,6 +155,7 @@ module.exports = {
   getStore: () => store,
   scheduleSave,
   saveStoreSync,
+  flushSave,
 
   // Users
   getUserById(id) {

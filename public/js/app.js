@@ -127,7 +127,9 @@ function applyUserProfileUpdate(updated) {
         : (updated.avatarUrl !== undefined ? updated.avatarUrl : state.me.avatarData),
       avatarColor: updated.avatarColor ?? state.me.avatarColor,
       bio: updated.bio !== undefined ? updated.bio : state.me.bio,
-      isVerified: updated.isVerified !== undefined ? updated.isVerified : state.me.isVerified
+      isVerified: updated.isVerified !== undefined ? updated.isVerified : state.me.isVerified,
+      isAdmin: updated.isAdmin !== undefined ? updated.isAdmin : state.me.isAdmin,
+      numberLocked: updated.numberLocked !== undefined ? updated.numberLocked : state.me.numberLocked
     });
     saveCachedMe(state.me);
     renderMeHeader();
@@ -270,11 +272,13 @@ async function loadConversations() {
   }
 }
 
-async function onSignedIn() {
+async function onSignedIn({ keepTab = false } = {}) {
   ensureModulesInitialized();
   hideAuth();
   renderMeHeader();
-  showTab('chats');
+  if (!keepTab) {
+    showTab('chats');
+  }
   updateLayout();
 
   // Connect socket immediately without waiting for other APIs
@@ -292,7 +296,6 @@ async function onSignedIn() {
     refreshUnread()
   ]);
   applyActiveWallpaper();
-  on('wallpaper:changed', () => applyActiveWallpaper());
 }
 
 function wireChrome() {
@@ -398,7 +401,8 @@ function wireEvents() {
     updateLayout();
   });
   on('pwa:install', () => promptInstall());
-  on('auth:signed-in', onSignedIn);
+  on('wallpaper:changed', () => applyActiveWallpaper());
+  on('auth:signed-in', () => onSignedIn());
   on('auth:expired', () => { disconnectSocket(); forceLogout('Your session expired - please log in again.'); });
   on('auth:logout', () => { disconnectSocket(); logout(); });
   on('me:updated', (user) => {
@@ -525,8 +529,10 @@ async function boot() {
 
   ensureModulesInitialized();
 
+  const hadCachedMe = Boolean(state.me);
+
   // If we already have a cached profile, display UI IMMEDIATELY (0ms boot)
-  if (state.me) {
+  if (hadCachedMe) {
     hideAuth();
     renderMeHeader();
     showTab('chats');
@@ -539,10 +545,15 @@ async function boot() {
     const res = await api.me();
     state.me = res.user;
     saveCachedMe(res.user);
-    await onSignedIn();
+    await onSignedIn({ keepTab: Boolean(hadCachedMe) });
   } catch (err) {
+    if (err?.status === 401 || err?.status === 403) {
+      return;
+    }
     if (!state.me) {
       showAuth();
+    } else {
+      await onSignedIn({ keepTab: true });
     }
   }
 }

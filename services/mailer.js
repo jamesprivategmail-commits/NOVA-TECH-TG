@@ -30,11 +30,7 @@ function escapeHtmlServer(str) {
     .replace(/'/g, '&#39;');
 }
 
-async function sendSupportEmail(ticket, attachments = []) {
-  const transporter = createTransporter();
-  const recipient = OFFICIAL_SUPPORT_EMAIL;
-  const from = (process.env.SMTP_FROM || process.env.SMTP_USER || 'no-reply@darkchat.local').trim();
-
+function buildSupportEmailContent(ticket) {
   const submitterDisplay = ticket.submitter_display_name || 'Guest / Unauthenticated User';
   const submitterNovaId = ticket.submitter_nova_id || 'N/A';
   const submitterEmail = ticket.contact_email || 'Not provided';
@@ -84,9 +80,49 @@ async function sendSupportEmail(ticket, attachments = []) {
   if (Array.isArray(ticket.evidence) && ticket.evidence.length > 0) {
     textLines.push(`Attached Evidence / Screenshots (${ticket.evidence.length}):`);
     ticket.evidence.forEach((ev, idx) => {
-      textLines.push(`- #${idx + 1}: ${ev.filename || 'screenshot'} (${ev.mimeType || 'image'}) -> ${ev.url || 'attached'}`);
+      textLines.push(`- #${idx + 1}: ${ev.filename || 'screenshot'} (${ev.mimeType || 'image'})`);
     });
   }
+
+  return {
+    recipient: OFFICIAL_SUPPORT_EMAIL,
+    submitterDisplay,
+    submitterNovaId,
+    submitterEmail,
+    submittedAt,
+    subject,
+    text: textLines.join('\n')
+  };
+}
+
+function buildSupportEmailDraft(ticket) {
+  const content = buildSupportEmailContent(ticket);
+  const urlBody = content.text.length > 1600
+    ? content.text.slice(0, 1597) + '...'
+    : content.text;
+  const mailtoUrl = `mailto:${content.recipient}?subject=${encodeURIComponent(content.subject)}&body=${encodeURIComponent(urlBody)}`;
+  const gmailUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(content.recipient)}&su=${encodeURIComponent(content.subject)}&body=${encodeURIComponent(urlBody)}`;
+  return {
+    to: content.recipient,
+    subject: content.subject,
+    body: content.text,
+    mailtoUrl,
+    gmailUrl
+  };
+}
+
+async function sendSupportEmail(ticket, attachments = []) {
+  const transporter = createTransporter();
+  const {
+    recipient,
+    submitterDisplay,
+    submitterNovaId,
+    submitterEmail,
+    submittedAt,
+    subject,
+    text
+  } = buildSupportEmailContent(ticket);
+  const from = (process.env.SMTP_FROM || process.env.SMTP_USER || 'no-reply@darkchat.local').trim();
 
   const html = `
     <div style="font-family:Arial,Helvetica,sans-serif;max-width:640px;margin:0 auto;padding:20px;background:#0f0f13;color:#f4f4f6;border-radius:12px;border:1px solid #26262f">
@@ -111,10 +147,10 @@ async function sendSupportEmail(ticket, attachments = []) {
 
   if (!transporter) {
     return {
-      status: 'queued_smtp_unconfigured',
+      status: 'client_compose',
       recipient,
       sentAt: null,
-      detail: 'SMTP credentials not configured in environment; ticket persisted securely for admin review and queued for email delivery.'
+      detail: 'Generated email draft for user to send directly from their Gmail or mail app.'
     };
   }
 
@@ -133,7 +169,7 @@ async function sendSupportEmail(ticket, attachments = []) {
       to: recipient,
       replyTo: ticket.contact_email || undefined,
       subject,
-      text: textLines.join('\n'),
+      text,
       html,
       attachments: mailAttachments
     });
@@ -150,12 +186,13 @@ async function sendSupportEmail(ticket, attachments = []) {
       status: 'failed',
       recipient,
       sentAt: null,
-      detail: 'Email transport failed'
+      detail: 'Email transport failed; generated email draft for manual Gmail send.'
     };
   }
 }
 
 module.exports = {
   OFFICIAL_SUPPORT_EMAIL,
+  buildSupportEmailDraft,
   sendSupportEmail
 };

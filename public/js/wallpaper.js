@@ -84,13 +84,32 @@ export function applyActiveWallpaper(conv = state.activeConv) {
   applyWallpaperStyleToElement(wallpaperEl, value);
 }
 
+async function resolveWallpaperUrl(wallpaperValue) {
+  if (typeof wallpaperValue === 'string' && wallpaperValue.startsWith('data:')) {
+    const match = /^data:([^;]+);base64,/i.exec(wallpaperValue);
+    const mime = match ? match[1] : 'image/jpeg';
+    const ext = (mime.split('/')[1] || 'jpg').replace(/[^a-z0-9]/gi, '') || 'jpg';
+    const uploaded = await api.upload(wallpaperValue, mime, `wallpaper_${Date.now()}.${ext}`);
+    return uploaded?.url || wallpaperValue;
+  }
+  return wallpaperValue;
+}
+
 export async function saveWallpaperForChat(convId, wallpaperValue) {
   if (!convId) return;
+  let storedValue = wallpaperValue;
+  try {
+    storedValue = await resolveWallpaperUrl(wallpaperValue);
+  } catch (err) {
+    toast(err?.message || 'Could not upload wallpaper photo');
+    return;
+  }
+
   const perChat = getPerChatWallpapers();
-  if (!wallpaperValue || wallpaperValue === 'default') {
+  if (!storedValue || storedValue === 'default') {
     delete perChat[convId];
   } else {
-    perChat[convId] = wallpaperValue;
+    perChat[convId] = storedValue;
   }
 
   try {
@@ -105,22 +124,30 @@ export async function saveWallpaperForChat(convId, wallpaperValue) {
 
   // If conversation exists in state, update it
   if (state.activeConv && String(state.activeConv.id) === String(convId)) {
-    state.activeConv.wallpaper = wallpaperValue === 'default' ? null : wallpaperValue;
+    state.activeConv.wallpaper = storedValue === 'default' ? null : storedValue;
     applyActiveWallpaper(state.activeConv);
   }
 
   const convInList = (state.conversations || []).find(c => String(c.id) === String(convId));
   if (convInList) {
-    convInList.wallpaper = wallpaperValue === 'default' ? null : wallpaperValue;
+    convInList.wallpaper = storedValue === 'default' ? null : storedValue;
   }
 
   // Also update conversation object on server if owner/admin
-  api.updateConversation(convId, { wallpaper: wallpaperValue === 'default' ? null : wallpaperValue }).catch(() => {});
-  emit('wallpaper:changed', { convId, wallpaper: wallpaperValue });
+  api.updateConversation(convId, { wallpaper: storedValue === 'default' ? null : storedValue }).catch(() => {});
+  emit('wallpaper:changed', { convId, wallpaper: storedValue });
 }
 
 export async function saveWallpaperForAllChats(wallpaperValue) {
-  const val = (!wallpaperValue || wallpaperValue === 'default') ? null : wallpaperValue;
+  let storedValue = wallpaperValue;
+  try {
+    storedValue = await resolveWallpaperUrl(wallpaperValue);
+  } catch (err) {
+    toast(err?.message || 'Could not upload wallpaper photo');
+    return;
+  }
+
+  const val = (!storedValue || storedValue === 'default') ? null : storedValue;
   try {
     if (val) localStorage.setItem('darkchat_wallpaper_global', val);
     else localStorage.removeItem('darkchat_wallpaper_global');

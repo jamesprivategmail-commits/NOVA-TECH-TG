@@ -6,6 +6,7 @@ const path = require('path');
 const { Server } = require('socket.io');
 
 const { ensureInit } = require('./db/firebase');
+const { flushSave, saveStoreSync } = require('./db/cacheStore');
 const authRoutes = require('./routes/auth');
 const conversationRoutes = require('./routes/conversations');
 const statusRoutes = require('./routes/status');
@@ -96,3 +97,15 @@ ensureInit()
       console.log('🚀 DARK CHAT running on http://0.0.0.0:3000 (starting...)');
     });
   });
+
+function gracefulShutdown(signal) {
+  try {
+    flushSave();
+    saveStoreSync();
+  } catch { /* ignore */ }
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 500);
+}
+
+process.once('SIGINT', () => gracefulShutdown('SIGINT'));
+process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));

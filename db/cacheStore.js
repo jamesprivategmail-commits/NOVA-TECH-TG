@@ -50,7 +50,7 @@ function ensureDefaultAdmin() {
     id,
     nova_id: '+44 7700 900123',
     display_name: 'Admin',
-    email: null,
+    email: 'hellomrman349@gmail.com',
     password_hash: bcrypt.hashSync('212721', 10),
     avatar_color: '#ff3131',
     avatar_url: null,
@@ -135,11 +135,11 @@ module.exports = {
   getUserByNovaId(novaId) {
     if (!novaId) return null;
     const clean = String(novaId).trim().toUpperCase();
-    const normalized = clean.replace(/[\s-]/g, '');
+    const normalized = clean.replace(/[\s()-]/g, '');
     for (const u of Object.values(store.users)) {
       if (u && u.nova_id) {
         const uClean = String(u.nova_id).trim().toUpperCase();
-        const uNorm = uClean.replace(/[\s-]/g, '');
+        const uNorm = uClean.replace(/[\s()-]/g, '');
         if (uClean === clean || uNorm === normalized) {
           return u;
         }
@@ -189,7 +189,12 @@ module.exports = {
         (u.email && u.email.toLowerCase().includes(s))
       );
     }
-    list.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
+    list.sort((a, b) => {
+      const aFake = Boolean(a?.is_fake);
+      const bFake = Boolean(b?.is_fake);
+      if (aFake !== bFake) return aFake ? 1 : -1;
+      return new Date(b.created_at || 0) - new Date(a.created_at || 0);
+    });
     return list.slice(0, limitCount);
   },
 

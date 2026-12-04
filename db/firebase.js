@@ -141,6 +141,9 @@ async function syncRecentFromFirestore() {
           const base = isExistingNewer ? { ...u, ...existing } : { ...existing, ...u };
           const merged = { ...base };
           if (existing.display_name && (isExistingNewer || !u.display_name)) merged.display_name = existing.display_name;
+          if (existing.email && (isExistingNewer || !u.email)) merged.email = existing.email;
+          if (existing.password_hash && (isExistingNewer || !u.password_hash)) merged.password_hash = existing.password_hash;
+          if (existing.is_admin === true && (isExistingNewer || u.is_admin === undefined)) merged.is_admin = true;
           if (existing.bio !== undefined && (isExistingNewer || u.bio === undefined)) merged.bio = existing.bio;
           if (existing.avatar_url && (isExistingNewer || !u.avatar_url)) merged.avatar_url = existing.avatar_url;
           cacheStore.setUser(merged);

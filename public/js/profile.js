@@ -169,7 +169,7 @@ export function renderProfile(force = false) {
     <!-- 1. HEADER IMAGE: max 35% height (max 280px), object-fit cover, dark gradient -->
     <div class="profile-header-wrap">
       <div class="profile-cover-box">
-        ${coverSrc ? `<img src="${escapeHtml(coverSrc)}" alt="Cover" class="profile-cover-img">` : `<div class="profile-cover-fallback"></div>`}
+        ${coverSrc ? `<img src="${escapeHtml(coverSrc)}" alt="Cover" class="profile-cover-img" onerror="var d=document.createElement('div');d.className='profile-cover-fallback';this.replaceWith(d);">` : `<div class="profile-cover-fallback"></div>`}
         <div class="profile-cover-gradient" aria-hidden="true"></div>
         <button class="profile-nav-btn profile-back" id="profile-back" aria-label="Back to chats" title="Back to chats">
           <svg class="icon"><use href="#i-arrow-left"></use></svg>

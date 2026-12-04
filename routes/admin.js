@@ -37,7 +37,7 @@ function publicUser(u) {
 router.get('/users', async (req, res) => {
   try {
     const search = (req.query.search || '').trim();
-    const users = await getAllUsers(search, 100);
+    const users = await getAllUsers(search, 250);
     res.json({ users: users.map(publicUser) });
   } catch (err) {
     console.error('Admin get users error:', err);

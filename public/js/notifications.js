@@ -42,10 +42,12 @@ export async function refreshUnread() {
 
 function renderBadge() {
   const badge = els.badge;
-  if (!badge) return;
-  const count = state.unreadNotifications;
-  badge.textContent = count > 99 ? '99+' : String(count);
-  badge.classList.toggle('hidden', !count);
+  if (badge) {
+    const count = state.unreadNotifications;
+    badge.textContent = count > 99 ? '99+' : String(count);
+    badge.classList.toggle('hidden', !count);
+  }
+  emit('header:badges-sync');
 }
 
 function notificationText(n) {

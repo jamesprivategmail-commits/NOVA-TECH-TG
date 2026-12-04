@@ -126,6 +126,7 @@ export function syncMessageRequestBadges(incomingOverride = null) {
     els.tabSentCount.textContent = String(sentCount);
     els.tabSentCount.classList.toggle('hidden', sentCount < 1);
   }
+  emit('header:badges-sync');
 }
 
 export async function loadMessageRequests() {

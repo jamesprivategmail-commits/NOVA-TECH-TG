@@ -23,8 +23,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/app.css?v=10">
-<link rel="stylesheet" href="css/reference-upgrade.css?v=12">
+<link rel="stylesheet" href="css/app.css?v=11">
+<link rel="stylesheet" href="css/reference-upgrade.css?v=13">
 </head>
 <body>
 
@@ -223,29 +223,44 @@
         </div>
       </div>
       <div class="header-actions">
-        <button class="icon-btn hidden" id="admin-btn" aria-label="Admin panel" title="Admin panel">
-          <svg class="icon"><use href="#i-shield"></use></svg>
-        </button>
-        <button class="icon-btn" id="chats-global-search-btn" aria-label="Search all messages" title="Search all messages">
-          <svg class="icon"><use href="#i-search"></use></svg>
-        </button>
-        <button class="icon-btn" id="new-group-btn" aria-label="New Group" title="New Group">
-          <svg class="icon"><use href="#i-users"></use></svg>
-        </button>
-        <button class="icon-btn" id="chats-msg-req-btn" aria-label="Message Requests" title="Message Requests">
-          <svg class="icon"><use href="#i-message"></use></svg>
-          <span class="badge hidden" id="chats-msg-req-badge">0</span>
-        </button>
-        <button class="icon-btn" id="notifications-btn" aria-label="Notifications" title="Notifications">
-          <svg class="icon"><use href="#i-bell"></use></svg>
-          <span class="badge hidden" id="notif-badge">0</span>
-        </button>
-        <button class="icon-btn" id="header-updates-btn" aria-label="Updates" title="Updates">
-          <svg class="icon"><use href="#i-updates"></use></svg>
-        </button>
-        <button class="icon-btn" id="new-chat-btn" aria-label="New chat" title="New chat">
-          <svg class="icon"><use href="#i-plus"></use></svg>
-        </button>
+        <div class="header-menu-anchor" id="chats-more-wrap">
+          <button type="button" class="icon-btn header-more-btn" id="chats-more-btn" aria-label="More options" aria-haspopup="menu" aria-expanded="false" aria-controls="chats-more-menu" title="More options">
+            <svg class="icon"><use href="#i-more-vertical"></use></svg>
+            <span class="badge hidden" id="chats-more-badge">0</span>
+          </button>
+          <div class="header-submenu hidden" id="chats-more-menu" role="menu" aria-label="Chat menu">
+            <button type="button" class="header-submenu-item is-admin hidden" id="admin-btn" role="menuitem" hidden>
+              <span class="header-submenu-icon is-admin"><svg class="icon"><use href="#i-shield"></use></svg></span>
+              <span class="header-submenu-label">Admin Panel</span>
+            </button>
+            <button type="button" class="header-submenu-item" id="new-chat-btn" role="menuitem">
+              <span class="header-submenu-icon"><svg class="icon"><use href="#i-plus"></use></svg></span>
+              <span class="header-submenu-label">New Chat</span>
+            </button>
+            <button type="button" class="header-submenu-item" id="new-group-btn" role="menuitem">
+              <span class="header-submenu-icon"><svg class="icon"><use href="#i-users"></use></svg></span>
+              <span class="header-submenu-label">New Group</span>
+            </button>
+            <button type="button" class="header-submenu-item" id="chats-global-search-btn" role="menuitem">
+              <span class="header-submenu-icon"><svg class="icon"><use href="#i-search"></use></svg></span>
+              <span class="header-submenu-label">Search Messages</span>
+            </button>
+            <button type="button" class="header-submenu-item" id="chats-msg-req-btn" role="menuitem">
+              <span class="header-submenu-icon"><svg class="icon"><use href="#i-message"></use></svg></span>
+              <span class="header-submenu-label">Message Requests</span>
+              <span class="submenu-badge hidden" id="chats-msg-req-badge">0</span>
+            </button>
+            <button type="button" class="header-submenu-item" id="notifications-btn" role="menuitem">
+              <span class="header-submenu-icon"><svg class="icon"><use href="#i-bell"></use></svg></span>
+              <span class="header-submenu-label">Notifications</span>
+              <span class="submenu-badge hidden" id="notif-badge">0</span>
+            </button>
+            <button type="button" class="header-submenu-item" id="header-updates-btn" role="menuitem">
+              <span class="header-submenu-icon"><svg class="icon"><use href="#i-updates"></use></svg></span>
+              <span class="header-submenu-label">Updates</span>
+            </button>
+          </div>
+        </div>
       </div>
     </header>
     <label class="search" for="chats-search">
@@ -489,17 +504,18 @@
       <!-- Active Voice Recording Bar (hidden by default) -->
       <div class="voice-recording-bar hidden" id="voice-recording-bar" aria-label="Voice recording">
         <div class="voice-rec-info">
-          <span class="voice-rec-dot" aria-hidden="true"></span>
+          <span class="voice-rec-dot" id="voice-rec-dot" aria-hidden="true"></span>
+          <span class="voice-rec-badge">REC</span>
           <span class="voice-rec-timer" id="voice-rec-timer">0:00</span>
         </div>
         <div class="voice-rec-waveform-wrap">
-          <canvas id="voice-rec-canvas" class="voice-rec-canvas" width="160" height="32"></canvas>
+          <canvas id="voice-rec-canvas" class="voice-rec-canvas" width="220" height="36" aria-hidden="true"></canvas>
         </div>
         <div class="voice-rec-actions">
           <button type="button" class="voice-btn voice-btn-cancel" id="voice-rec-cancel" aria-label="Cancel recording" title="Cancel recording">
             <svg class="icon"><use href="#i-trash"></use></svg>
           </button>
-          <button type="button" class="voice-btn voice-btn-stop" id="voice-rec-stop" aria-label="Stop recording" title="Stop & preview">
+          <button type="button" class="voice-btn voice-btn-stop" id="voice-rec-stop" aria-label="Stop recording" title="Stop &amp; preview">
             <svg class="icon"><use href="#i-stop"></use></svg>
           </button>
           <button type="button" class="voice-btn voice-btn-send" id="voice-rec-send" aria-label="Send voice note" title="Send immediately">
@@ -515,6 +531,7 @@
         </button>
         <div class="voice-preview-track">
           <div class="voice-preview-scrubber" id="voice-preview-scrubber" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">
+            <div class="voice-preview-bars" id="voice-preview-bars" aria-hidden="true"></div>
             <div class="voice-preview-progress" id="voice-preview-progress"></div>
           </div>
           <span class="voice-preview-time" id="voice-preview-time">0:00</span>

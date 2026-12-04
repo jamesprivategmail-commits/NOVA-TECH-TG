@@ -21,6 +21,11 @@ let typingTimer = null;
 let mediaRecorder = null;
 let recChunks = [];
 let recAmplitudes = [];
+let recLiveBars = [];
+let recTimeData = null;
+let recFreqData = null;
+let lastWaveShift = 0;
+let lastAmpSample = 0;
 let recording = false;
 let recStartTime = 0;
 let recStream = null;
@@ -276,6 +281,7 @@ export function initChat() {
     voiceBtn: $('#composer-voice'),
     composerMain: $('#composer-main-content'),
     voiceRecBar: $('#voice-recording-bar'),
+    voiceRecDot: $('#voice-rec-dot'),
     voiceRecTimer: $('#voice-rec-timer'),
     voiceRecCanvas: $('#voice-rec-canvas'),
     voiceRecCancel: $('#voice-rec-cancel'),
@@ -285,6 +291,7 @@ export function initChat() {
     voicePrevPlay: $('#voice-preview-play'),
     voicePrevPlayIcon: $('#voice-preview-play-icon'),
     voicePrevScrubber: $('#voice-preview-scrubber'),
+    voicePrevBars: $('#voice-preview-bars'),
     voicePrevProgress: $('#voice-preview-progress'),
     voicePrevTime: $('#voice-preview-time'),
     voicePrevDelete: $('#voice-preview-delete'),
@@ -2492,6 +2499,7 @@ function resetComposerToMain() {
   if (els.voiceRecBar) els.voiceRecBar.classList.add('hidden');
   if (els.voicePrevBar) els.voicePrevBar.classList.add('hidden');
   if (els.composer) els.composer.classList.remove('recording');
+  if (els.voiceRecDot) els.voiceRecDot.style.removeProperty('--voice-level');
 }
 
 async function startVoiceRecording() {
@@ -2504,11 +2512,24 @@ async function startVoiceRecording() {
   VoiceAudioManager.stop();
   stopPreviewAudio();
 
+  // Synchronously unlock AudioContext inside the tap gesture before awaiting getUserMedia
+  cleanupAudioAnalyser();
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (AudioContextClass) {
+    try {
+      recAudioCtx = new AudioContextClass();
+      if (recAudioCtx.state === 'suspended') recAudioCtx.resume().catch(() => {});
+    } catch {
+      recAudioCtx = null;
+    }
+  }
+
   try {
     recStream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
     });
   } catch (err) {
+    cleanupAudioAnalyser();
     if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
       toast('Microphone permission denied. Enable microphone access in settings.');
     } else {
@@ -2529,12 +2550,16 @@ async function startVoiceRecording() {
     try { mediaRecorder = new MediaRecorder(recStream); } catch {
       toast('Voice recording initialization failed');
       recStream.getTracks().forEach((t) => t.stop());
+      cleanupAudioAnalyser();
       return;
     }
   }
 
   recChunks = [];
   recAmplitudes = [];
+  recLiveBars = new Array(32).fill(0.12);
+  lastWaveShift = 0;
+  lastAmpSample = 0;
   recordedBlob = null;
   recordedDuration = 0;
   recordingStopAction = 'preview';
@@ -2548,7 +2573,7 @@ async function startVoiceRecording() {
     cleanupAudioAnalyser();
 
     if (recordingStopAction === 'cancel') {
-      recChunks = []; recAmplitudes = []; recordedBlob = null; recordedDuration = 0;
+      recChunks = []; recAmplitudes = []; recLiveBars = []; recordedBlob = null; recordedDuration = 0;
       resetComposerToMain();
       toast('Recording cancelled');
       return;
@@ -2566,16 +2591,18 @@ async function startVoiceRecording() {
     }
   };
 
-  setupLiveWaveformAnalyser(recStream);
   recStartTime = Date.now();
   recording = true;
   mediaRecorder.start(100);
 
+  // Reveal recording UI before measuring/drawing the waveform canvas
   if (els.composerMain) els.composerMain.classList.add('hidden');
   if (els.voiceRecBar) els.voiceRecBar.classList.remove('hidden');
   if (els.voicePrevBar) els.voicePrevBar.classList.add('hidden');
   if (els.composer) els.composer.classList.add('recording');
   if (els.voiceRecTimer) els.voiceRecTimer.textContent = '0:00';
+
+  setupLiveWaveformAnalyser(recStream);
   clearInterval(recTimerId);
   recTimerId = setInterval(() => {
     if (!recording) return;
@@ -2587,16 +2614,25 @@ async function startVoiceRecording() {
 function setupLiveWaveformAnalyser(stream) {
   try {
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) return;
-    recAudioCtx = new AudioContextClass();
-    if (recAudioCtx.state === 'suspended') recAudioCtx.resume().catch(() => {});
-    const source = recAudioCtx.createMediaStreamSource(stream);
-    recAnalyser = recAudioCtx.createAnalyser();
-    recAnalyser.fftSize = 64;
-    recAnalyser.smoothingTimeConstant = 0.6;
-    source.connect(recAnalyser);
-    drawLiveWaveform();
-  } catch { /* ignore */ }
+    if (!recAudioCtx && AudioContextClass) {
+      recAudioCtx = new AudioContextClass();
+    }
+    if (recAudioCtx) {
+      if (recAudioCtx.state === 'suspended') recAudioCtx.resume().catch(() => {});
+      const source = recAudioCtx.createMediaStreamSource(stream);
+      recAnalyser = recAudioCtx.createAnalyser();
+      recAnalyser.fftSize = 256;
+      recAnalyser.smoothingTimeConstant = 0.45;
+      source.connect(recAnalyser);
+      recTimeData = new Uint8Array(recAnalyser.fftSize);
+      recFreqData = new Uint8Array(recAnalyser.frequencyBinCount);
+    }
+  } catch {
+    recAnalyser = null;
+    recTimeData = null;
+    recFreqData = null;
+  }
+  drawLiveWaveform();
 }
 
 function cleanupAudioAnalyser() {
@@ -2604,53 +2640,117 @@ function cleanupAudioAnalyser() {
   clearInterval(recTimerId); recTimerId = null;
   if (recAudioCtx) { try { recAudioCtx.close(); } catch {} recAudioCtx = null; }
   recAnalyser = null;
+  recTimeData = null;
+  recFreqData = null;
+  if (els.voiceRecDot) els.voiceRecDot.style.removeProperty('--voice-level');
 }
 
-let lastAmpSample = 0;
 function drawLiveWaveform() {
-  if (!recording || !recAnalyser || !els.voiceRecCanvas) return;
+  if (!recording || !els.voiceRecCanvas) return;
   const canvas = els.voiceRecCanvas;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  const bufferLength = recAnalyser.frequencyBinCount;
-  const dataArray = new Uint8Array(bufferLength);
-  recAnalyser.getByteFrequencyData(dataArray);
-
-  let sum = 0;
-  for (let i = 0; i < bufferLength; i++) sum += dataArray[i];
-  const avg = sum / (bufferLength || 1);
-  const normalized = Math.max(0.14, Math.min(1, avg / 128));
-
-  const now = Date.now();
-  if (now - lastAmpSample > 120) {
-    recAmplitudes.push(Number(normalized.toFixed(2)));
-    if (recAmplitudes.length > 80) recAmplitudes.shift();
-    lastAmpSample = now;
+  const now = performance.now();
+  if (recAudioCtx && recAudioCtx.state === 'suspended') {
+    recAudioCtx.resume().catch(() => {});
   }
 
-  const w = canvas.width;
-  const h = canvas.height;
-  ctx.clearRect(0, 0, w, h);
+  let liveLevel = 0.12;
+  if (recAnalyser && recTimeData && recFreqData) {
+    recAnalyser.getByteTimeDomainData(recTimeData);
+    recAnalyser.getByteFrequencyData(recFreqData);
 
-  const barCount = 24;
+    let sqSum = 0;
+    for (let i = 0; i < recTimeData.length; i++) {
+      const norm = (recTimeData[i] - 128) / 128;
+      sqSum += norm * norm;
+    }
+    const rms = Math.sqrt(sqSum / (recTimeData.length || 1));
+    const rmsBoost = Math.min(1, rms * 4.2);
+
+    // Speech energy sits mainly in the lower frequency bins (1..24)
+    let bandSum = 0;
+    let bandPeak = 0;
+    const bandEnd = Math.min(recFreqData.length, 28);
+    for (let i = 1; i < bandEnd; i++) {
+      const v = recFreqData[i];
+      bandSum += v;
+      if (v > bandPeak) bandPeak = v;
+    }
+    const bandAvg = bandSum / Math.max(1, bandEnd - 1);
+    const freqBoost = Math.min(1, ((bandAvg * 0.65 + bandPeak * 0.35) / 170));
+
+    const combined = Math.max(rmsBoost, freqBoost);
+    liveLevel = Math.max(0.1, Math.min(1, combined > 0.03 ? combined : 0.1 + 0.04 * Math.sin(now / 180)));
+  } else {
+    liveLevel = 0.14 + 0.08 * Math.abs(Math.sin(now / 170));
+  }
+
+  if (els.voiceRecDot) {
+    els.voiceRecDot.style.setProperty('--voice-level', liveLevel.toFixed(2));
+  }
+
+  if (now - lastWaveShift >= 55) {
+    recLiveBars.push(liveLevel);
+    if (recLiveBars.length > 34) recLiveBars.shift();
+    lastWaveShift = now;
+  }
+
+  const wallNow = Date.now();
+  if (wallNow - lastAmpSample >= 100) {
+    recAmplitudes.push(Number(Math.max(0.14, Math.min(1, liveLevel)).toFixed(2)));
+    if (recAmplitudes.length > 100) recAmplitudes.shift();
+    lastAmpSample = wallNow;
+  }
+
+  const rect = canvas.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cssW = Math.max(80, Math.round(rect.width || canvas.clientWidth || 200));
+  const cssH = Math.max(28, Math.round(rect.height || canvas.clientHeight || 36));
+  const targetW = Math.round(cssW * dpr);
+  const targetH = Math.round(cssH * dpr);
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
+  }
+
+  ctx.save();
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, cssW, cssH);
+
+  const barCount = Math.max(20, Math.min(34, Math.floor((cssW + 3) / 6)));
+  const bars = recLiveBars.slice(-barCount);
+  while (bars.length < barCount) bars.unshift(0.1);
+
   const barWidth = 3;
-  const gap = (w - (barCount * barWidth)) / (barCount - 1);
-  const centerY = h / 2;
+  const step = cssW / barCount;
+  const centerY = cssH / 2;
 
   for (let i = 0; i < barCount; i++) {
-    const dataIdx = Math.floor((i / barCount) * bufferLength);
-    const val = (dataArray[dataIdx] || 0) / 255;
-    const wave = Math.sin((i / barCount) * Math.PI) * 0.2;
-    const barHeight = Math.max(4, Math.min(h - 4, (val * 0.8 + wave + normalized * 0.2) * (h - 6)));
-    const x = i * (barWidth + gap);
+    const amp = bars[i] ?? 0.1;
+    const prevAmp = i > 0 ? bars[i - 1] : amp;
+    const smoothAmp = amp * 0.78 + prevAmp * 0.22;
+    const minH = 4;
+    const maxH = cssH - 6;
+    const barHeight = Math.max(minH, Math.min(maxH, minH + smoothAmp * (maxH - minH)));
+    const x = i * step + Math.max(0, (step - barWidth) / 2);
     const y = centerY - barHeight / 2;
-    ctx.fillStyle = '#3a9bfc';
+    const isFresh = i >= barCount - 4;
+
+    if (smoothAmp > 0.26) {
+      ctx.fillStyle = isFresh ? '#ff6b73' : '#ff3b45';
+    } else {
+      ctx.fillStyle = isFresh ? 'rgba(255, 86, 95, 0.85)' : 'rgba(255, 59, 69, 0.45)';
+    }
+
     ctx.beginPath();
     if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, barWidth, barHeight, 2);
     else ctx.rect(x, y, barWidth, barHeight);
     ctx.fill();
   }
+
+  ctx.restore();
   recAnimId = requestAnimationFrame(drawLiveWaveform);
 }
 
@@ -2667,6 +2767,29 @@ function cancelVoiceRecording() {
   stopVoiceRecording('cancel');
 }
 
+function updatePreviewBars(pct) {
+  if (!els.voicePrevBars) return;
+  const bars = els.voicePrevBars.querySelectorAll('.voice-preview-bar-item');
+  const activeCount = Math.round((Math.max(0, Math.min(100, pct)) / 100) * bars.length);
+  bars.forEach((bar, idx) => {
+    bar.classList.toggle('active', idx < activeCount);
+  });
+}
+
+function renderPreviewWaveformBars() {
+  if (!els.voicePrevBars) return;
+  const count = 30;
+  const source = Array.isArray(recAmplitudes) && recAmplitudes.length >= 2 ? recAmplitudes : [0.22, 0.45, 0.35, 0.6, 0.3, 0.5, 0.25, 0.4];
+  const html = [];
+  for (let i = 0; i < count; i++) {
+    const idx = Math.floor((i / count) * source.length);
+    const val = Math.max(0.14, Math.min(1, Number(source[idx]) || 0.2));
+    const h = Math.round(4 + val * 18);
+    html.push(`<span class="voice-preview-bar-item" style="height:${h}px"></span>`);
+  }
+  els.voicePrevBars.innerHTML = html.join('');
+}
+
 function showVoicePreviewBar(blob, duration) {
   stopPreviewAudio();
   if (els.composerMain) els.composerMain.classList.add('hidden');
@@ -2674,6 +2797,8 @@ function showVoicePreviewBar(blob, duration) {
   if (els.voicePrevBar) els.voicePrevBar.classList.remove('hidden');
   if (els.composer) els.composer.classList.remove('recording');
 
+  renderPreviewWaveformBars();
+  updatePreviewBars(0);
   if (els.voicePrevProgress) els.voicePrevProgress.style.width = '0%';
   if (els.voicePrevTime) els.voicePrevTime.textContent = formatDuration(duration);
   if (els.voicePrevPlayIcon) els.voicePrevPlayIcon.innerHTML = `<use href="#i-play"></use>`;
@@ -2689,6 +2814,7 @@ function showVoicePreviewBar(blob, duration) {
     const total = previewAudio.duration || duration || 1;
     const pct = Math.min(100, Math.max(0, (cur / total) * 100));
     if (els.voicePrevProgress) els.voicePrevProgress.style.width = `${pct}%`;
+    updatePreviewBars(pct);
     if (els.voicePrevScrubber) els.voicePrevScrubber.setAttribute('aria-valuenow', String(Math.round(pct)));
     if (els.voicePrevTime) els.voicePrevTime.textContent = formatDuration(cur);
   });
@@ -2696,6 +2822,7 @@ function showVoicePreviewBar(blob, duration) {
   previewAudio.addEventListener('ended', () => {
     if (els.voicePrevPlayIcon) els.voicePrevPlayIcon.innerHTML = `<use href="#i-play"></use>`;
     if (els.voicePrevProgress) els.voicePrevProgress.style.width = '0%';
+    updatePreviewBars(0);
     if (els.voicePrevTime) els.voicePrevTime.textContent = formatDuration(duration);
   });
   previewAudio.addEventListener('pause', () => {
@@ -2718,7 +2845,9 @@ function seekPreviewAudio(e) {
   const fraction = Math.max(0, Math.min(1, (e.clientX - rect.left) / (rect.width || 1)));
   const total = previewAudio.duration || recordedDuration || 1;
   previewAudio.currentTime = fraction * total;
-  if (els.voicePrevProgress) els.voicePrevProgress.style.width = `${fraction * 100}%`;
+  const pct = fraction * 100;
+  if (els.voicePrevProgress) els.voicePrevProgress.style.width = `${pct}%`;
+  updatePreviewBars(pct);
   if (previewAudio.paused) previewAudio.play().catch(() => {});
 }
 
@@ -2727,7 +2856,7 @@ function stopPreviewAudio() {
 }
 
 function deleteVoicePreview() {
-  stopPreviewAudio(); recordedBlob = null; recordedDuration = 0; recAmplitudes = [];
+  stopPreviewAudio(); recordedBlob = null; recordedDuration = 0; recAmplitudes = []; recLiveBars = [];
   resetComposerToMain();
 }
 

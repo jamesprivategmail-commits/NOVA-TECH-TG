@@ -89,12 +89,42 @@ export function renderFolderTabs() {
   }).join('');
 }
 
+export function syncChatsMoreBadge() {
+  const badge = $('#chats-more-badge');
+  if (!badge) return;
+  const notifCount = Number(state.unreadNotifications) || 0;
+  const msgReqCount = Number(state.messageRequests?.incoming?.length ?? state.messageRequests?.unreadCount ?? 0) || 0;
+  const total = notifCount + msgReqCount;
+  badge.textContent = total > 99 ? '99+' : String(total);
+  badge.classList.toggle('hidden', total < 1);
+}
+
+function closeChatsMoreMenu() {
+  const menu = els.moreMenu || $('#chats-more-menu');
+  const btn = els.moreBtn || $('#chats-more-btn');
+  if (!menu) return;
+  menu.classList.add('hidden');
+  btn?.setAttribute('aria-expanded', 'false');
+}
+
+function toggleChatsMoreMenu(force) {
+  const menu = els.moreMenu || $('#chats-more-menu');
+  const btn = els.moreBtn || $('#chats-more-btn');
+  if (!menu) return;
+  const open = typeof force === 'boolean' ? force : menu.classList.contains('hidden');
+  menu.classList.toggle('hidden', !open);
+  btn?.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
 export function initChats() {
   els = {
     list: $('#chats-list'),
     search: $('#chats-search'),
     filters: $('#chat-filters'),
     foldersManageBtn: $('#folders-manage-btn'),
+    moreWrap: $('#chats-more-wrap'),
+    moreBtn: $('#chats-more-btn'),
+    moreMenu: $('#chats-more-menu'),
     globalSearchBtn: $('#chats-global-search-btn'),
     newGroupBtn: $('#new-group-btn'),
     requestsStrip: $('#chats-requests-strip'),
@@ -118,6 +148,25 @@ export function initChats() {
     renderChats();
   });
 
+  els.moreBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleChatsMoreMenu();
+  });
+  els.moreMenu?.addEventListener('click', (e) => {
+    if (e.target.closest('.header-submenu-item')) {
+      closeChatsMoreMenu();
+    }
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!els.moreMenu || els.moreMenu.classList.contains('hidden')) return;
+    if (!els.moreWrap?.contains(e.target)) closeChatsMoreMenu();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && els.moreMenu && !els.moreMenu.classList.contains('hidden')) {
+      closeChatsMoreMenu();
+    }
+  });
+
   els.foldersManageBtn?.addEventListener('click', openFolderManagerSheet);
   els.globalSearchBtn?.addEventListener('click', openGlobalSearchSheet);
   els.newGroupBtn?.addEventListener('click', openNewGroupSheet);
@@ -125,7 +174,9 @@ export function initChats() {
 
   const adminBtn = $('#admin-btn');
   if (adminBtn) {
-    adminBtn.classList.toggle('hidden', !state.me?.isAdmin);
+    const isAdmin = Boolean(state.me?.isAdmin);
+    adminBtn.hidden = !isAdmin;
+    adminBtn.classList.toggle('hidden', !isAdmin);
     adminBtn.addEventListener('click', () => emit('admin:open-panel'));
   }
   els.newBtn?.addEventListener('click', openNewChatSheet);
@@ -134,10 +185,15 @@ export function initChats() {
   on('conversations:changed', () => { renderFolderTabs(); renderChats(); updateChatsNavDot(); });
   on('folders:refresh', loadFolders);
   on('friends:changed', () => renderRequestsStrip());
-  on('message-requests:changed', () => renderRequestsStrip());
+  on('message-requests:changed', () => { renderRequestsStrip(); syncChatsMoreBadge(); });
+  on('notifications:changed', syncChatsMoreBadge);
+  on('header:badges-sync', syncChatsMoreBadge);
+  on('me:updated', renderMeHeader);
+  on('tab:show', closeChatsMoreMenu);
   on('unread:changed', () => { renderFolderTabs(); updateChatsNavDot(); });
   on('settings:changed', () => { renderChats(); renderFolderTabs(); updateChatsNavDot(); });
   on('chat:open', (conv) => {
+    closeChatsMoreMenu();
     els.list?.querySelectorAll('[data-conv]').forEach((row) => {
       row.classList.toggle('active-chat', conv && row.dataset.conv === String(conv.id));
     });
@@ -160,6 +216,7 @@ export function initChats() {
   renderChats();
   renderRequestsStrip();
   updateChatsNavDot();
+  syncChatsMoreBadge();
 }
 
 export function renderRequestsStrip() {
@@ -331,7 +388,11 @@ export function exitArchiveMode() {
   const backBtn = document.getElementById('archive-back-btn');
   if (backBtn) backBtn.classList.add('hidden');
   const adminBtn = document.getElementById('admin-btn');
-  if (adminBtn) adminBtn.classList.toggle('hidden', !state.me?.isAdmin);
+  if (adminBtn) {
+    const isAdmin = Boolean(state.me?.isAdmin);
+    adminBtn.hidden = !isAdmin;
+    adminBtn.classList.toggle('hidden', !isAdmin);
+  }
   renderFolderTabs();
   if (els.list) els.list._renderedHtml = null;
   renderChats();
@@ -346,7 +407,11 @@ export function syncArchiveUi() {
   const backBtn = document.getElementById('archive-back-btn');
   if (backBtn) backBtn.classList.toggle('hidden', !isArchived);
   const adminBtn = document.getElementById('admin-btn');
-  if (adminBtn) adminBtn.classList.toggle('hidden', !state.me?.isAdmin || isArchived);
+  if (adminBtn) {
+    const isAdmin = Boolean(state.me?.isAdmin);
+    adminBtn.hidden = !isAdmin;
+    adminBtn.classList.toggle('hidden', !isAdmin);
+  }
 }
 
 export function renderChats() {

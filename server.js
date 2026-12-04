@@ -18,6 +18,9 @@ const profileRoutes = require('./routes/profile');
 const discoverRoutes = require('./routes/discover');
 const friendRoutes = require('./routes/friends');
 const messageRequestRoutes = require('./routes/messageRequests');
+const supportRoutes = require('./routes/support');
+const folderRoutes = require('./routes/folders');
+const reminderRoutes = require('./routes/reminders');
 const { initSockets } = require('./sockets');
 
 require('./config/secrets');
@@ -49,6 +52,9 @@ app.use('/api/profile', profileRoutes);
 app.use('/api/discover', discoverRoutes);
 app.use('/api/friends', friendRoutes);
 app.use('/api/message-requests', messageRequestRoutes);
+app.use('/api/support', supportRoutes);
+app.use('/api/folders', folderRoutes);
+app.use('/api/reminders', reminderRoutes);
 
 // API routes
 app.use('/api/auth', authRoutes);

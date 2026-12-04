@@ -14,11 +14,15 @@ const {
   getCallSession,
   updateCallSessionState,
   joinCallParticipant,
-  leaveCallParticipant
+  leaveCallParticipant,
+  sanitizeMessageForViewer,
+  processDueReminders
 } = require('../db/firebase');
 const { roleFor, hasPermission } = require('../db/conversationPermissions');
 
 const { JWT_SECRET } = require('../config/secrets');
+
+let reminderIntervalStarted = false;
 
 function initSockets(io) {
   const onlineSockets = new Map();
@@ -26,6 +30,15 @@ function initSockets(io) {
   const activeCallRooms = new Map();
   // User -> Set of callIds they are currently in
   const userCallRooms = new Map();
+
+  if (!reminderIntervalStarted) {
+    reminderIntervalStarted = true;
+    setInterval(() => {
+      processDueReminders(io).catch((err) => {
+        console.warn('Reminder ticker error:', err.message);
+      });
+    }, 15000);
+  }
 
   // Auth middleware for socket connections
   io.use(async (socket, next) => {
@@ -56,7 +69,10 @@ function initSockets(io) {
     socket.join(`user:${userId}`);
 
     onlineSockets.set(userId, (onlineSockets.get(userId) || 0) + 1);
-    io.emit('presence', { userId, online: true, connections: onlineSockets.get(userId) });
+    const meUser = await getUserById(userId);
+    if (meUser?.privacy_settings?.online !== false) {
+      io.emit('presence', { userId, online: true, connections: onlineSockets.get(userId) });
+    }
 
     // ==========================================
     // 1-TO-1 CALL SIGNALING & EVENTS
@@ -308,13 +324,14 @@ function initSockets(io) {
       }
     });
 
-    // content: text message. media: { type: 'image'|'voice', data: base64, mime, duration } optional
-    socket.on('message:send', async ({ conversationId, content, media, replyToId, statusReply, clientMessageId }, ack) => {
+    // content: text message. media: { type, data|url, mime, duration, name, size } optional
+    socket.on('message:send', async ({ conversationId, content, media, viewOnce = false, codeSnippet = null, fileName = null, fileSize = null, replyToId, statusReply, clientMessageId }, ack) => {
       try {
         const startedAt = process.hrtime.bigint();
         const hasText = content && content.trim();
         const hasMedia = media && (media.data || media.url) && media.type;
-        if (!hasText && !hasMedia) return ack?.({ error: 'Empty message' });
+        const hasCode = codeSnippet && typeof codeSnippet === 'object' && codeSnippet.code;
+        if (!hasText && !hasMedia && !hasCode) return ack?.({ error: 'Empty message' });
 
         const conv = await getConversationById(conversationId);
         if (!conv) return ack?.({ error: 'Conversation not found' });
@@ -340,18 +357,19 @@ function initSockets(io) {
         if (conv.type === 'channel' && conv.is_locked) return ack?.({ error: 'This channel is currently paused by the owner' });
         if (conv.type === 'group' && conv.is_locked && !['owner', 'admin'].includes(role)) return ack?.({ error: 'This group is locked — only admins can send messages' });
         if (hasMedia && conv.type === 'group' && conv.is_locked && conv.locked_permissions?.media !== false && !['owner', 'admin'].includes(role)) return ack?.({ error: 'Media sharing is disabled while this group is locked' });
-        // Channels: only owner/admin can post
         if (conv.type === 'channel' && !['owner', 'admin'].includes(role)) {
           return ack?.({ error: 'Only channel admins can post here' });
         }
 
+        const isViewOnce = Boolean(viewOnce);
         let mediaUrl = null;
         let mediaMime = media?.mime || null;
+        let resolvedFileName = fileName || media?.name || null;
+        let resolvedFileSize = fileSize || media?.size || null;
         if (hasMedia) {
-          // Upload media to Firebase Storage
           const fallbackMime = media.type === 'voice' ? 'audio/webm' : media.type === 'video' ? 'video/mp4' : media.type === 'audio' ? 'audio/mpeg' : 'application/octet-stream';
           const extension = (media.mime || fallbackMime).split('/')[1]?.split(';')[0] || 'bin';
-          const filename = `${media.type || 'file'}_${Date.now()}.${extension}`;
+          const filename = resolvedFileName || `${media.type || 'file'}_${Date.now()}.${extension}`;
           if (media.url) {
             mediaUrl = String(media.url);
           } else {
@@ -359,10 +377,14 @@ function initSockets(io) {
               data: media.data,
               mimeType: mediaMime || fallbackMime,
               filename,
-              userId
+              userId,
+              visibility: isViewOnce ? 'view_once' : 'public',
+              viewOnce: isViewOnce,
+              conversationId
             });
             mediaUrl = uploadResult.url;
             mediaMime = uploadResult.mimeType;
+            resolvedFileSize = resolvedFileSize || uploadResult.size;
           }
         }
 
@@ -371,39 +393,36 @@ function initSockets(io) {
           id: permanentId,
           senderId: userId,
           content: hasText ? content.trim().slice(0, 4000) : null,
-          mediaType: hasMedia ? media.type : null,
+          mediaType: hasMedia ? media.type : (hasCode ? 'code' : null),
           mediaUrl: mediaUrl,
-          mediaData: mediaUrl, // provide URL so existing frontend renders immediately
+          mediaData: mediaUrl,
           mediaMime: mediaMime,
           mediaDuration: media?.duration || null,
+          fileName: resolvedFileName ? String(resolvedFileName).slice(0, 150) : null,
+          fileSize: resolvedFileSize ? Number(resolvedFileSize) : null,
+          codeSnippet: hasCode ? codeSnippet : null,
+          viewOnce: isViewOnce,
           waveform: media?.waveform || null,
           replyToId: replyToId || null,
           statusReply: statusReply || null
         });
 
-        const payload = {
-          id: msg.id,
-          conversation_id: conversationId,
-          sender_id: userId,
-          content: msg.content,
-          media_type: msg.media_type,
-          media_url: mediaUrl,
-          media_data: mediaUrl,
-          media_mime: msg.media_mime,
-          media_duration: msg.media_duration,
-          waveform: msg.waveform || null,
-          reply_to_id: msg.reply_to_id,
-          status_reply: msg.status_reply,
-          edited_at: msg.edited_at,
-          deleted_for_everyone: msg.deleted_for_everyone,
-          created_at: msg.created_at,
+        const basePayload = {
+          ...msg,
           display_name: senderInfo?.display_name || 'User',
           avatar_color: senderInfo?.avatar_color || '#0A84FF',
           avatar_url: senderInfo?.avatar_url || null,
           is_verified: senderInfo?.is_verified || false
         };
 
-        io.to(`conv:${conversationId}`).emit('message:new', payload);
+        if (isViewOnce) {
+          for (const mid of (conv.member_ids || [])) {
+            io.to(`user:${mid}`).emit('message:new', sanitizeMessageForViewer(basePayload, mid));
+          }
+        } else {
+          io.to(`conv:${conversationId}`).emit('message:new', basePayload);
+        }
+
         const isDarkPairConversation = (conv.member_ids || []).includes('u_dark_pair') || String(conversationId).startsWith('dm_dark_pair_');
         const commandText = hasText ? content.trim().toLowerCase() : '';
         let assistantPayload = null;
@@ -449,7 +468,7 @@ function initSockets(io) {
             payload: {
               conversationId: String(conversationId),
               messageId: msg.id,
-              preview: msg.content || 'Attachment'
+              preview: isViewOnce ? 'View once message' : (msg.content || resolvedFileName || 'Attachment')
             }
           });
           io.to(`user:${recipientId}`).emit('notification:new', {
@@ -457,7 +476,7 @@ function initSockets(io) {
             actor_name: senderInfo?.display_name || 'Someone'
           });
         }));
-        ack?.({ ok: true, message: payload, assistantMessage: assistantPayload });
+        ack?.({ ok: true, message: sanitizeMessageForViewer(basePayload, userId), assistantMessage: assistantPayload });
       } catch (err) {
         console.error('Send message socket error:', err);
         ack?.({ error: 'Failed to send message' });

@@ -5,8 +5,8 @@ import { $, avatar, toast, openSheet, closeSheet } from './ui.js';
 import { connectSocket, disconnectSocket, sendMessage } from './socket.js';
 
 import { initAuth, showAuth, hideAuth, forceLogout, logout } from './auth.js';
-import { initChats, refreshConversations, showChatsLoading, showChatsError, renderMeHeader, exitArchiveMode, renderChats } from './chats.js';
-import { initChat, openConversation, closeConversation } from './chat.js';
+import { initChats, refreshConversations, showChatsLoading, showChatsError, renderMeHeader, exitArchiveMode, renderChats, loadFolders, renderFolderTabs } from './chats.js';
+import { initChat, openConversation, closeConversation, scrollToMessageDeep } from './chat.js';
 import { initStatus, loadStatuses } from './status.js';
 import { initDiscover, loadDiscover, openSavedMessages } from './discover.js';
 import { initPosts, loadPosts, isPostDetailOpen, closePostDetail } from './posts.js';
@@ -19,6 +19,7 @@ import { initMessageRequests, loadMessageRequests, openMessageRequestsScreen } f
 import { initCalls } from './calls.js';
 import { initViewport } from './viewport.js';
 import { applyActiveWallpaper } from './wallpaper.js';
+import { openSupportHub } from './support.js';
 
 const SCREENS = {
   chats: '#screen-chats',
@@ -275,9 +276,10 @@ async function onSignedIn() {
     // Non-fatal, retried automatically
   });
 
-  // Fast background sync of chats, friends, message requests, unread badges, and profile settings
+  // Fast background sync of chats, folders, friends, message requests, unread badges, and profile settings
   Promise.allSettled([
     loadConversations(),
+    loadFolders(),
     loadFriendsData(),
     loadMessageRequests(),
     loadProfileSettings().then(() => applyActiveWallpaper()),
@@ -313,6 +315,7 @@ function wireChrome() {
   });
   document.getElementById('drawer-calls')?.addEventListener('click', () => { closeDrawer(); toast('Open a conversation to start a call'); });
   document.getElementById('drawer-saved')?.addEventListener('click', () => { closeDrawer(); openSavedMessages(); });
+  document.getElementById('drawer-support')?.addEventListener('click', () => { closeDrawer(); openSupportHub(); });
   document.getElementById('drawer-install')?.addEventListener('click', () => { closeDrawer(); promptInstall(); });
   drawer?.querySelectorAll('[data-drawer-tab]').forEach((button) => button.addEventListener('click', () => {
     closeDrawer();
@@ -323,41 +326,17 @@ function wireChrome() {
   }));
   document.getElementById('header-updates-btn')?.addEventListener('click', () => showTab('posts'));
   document.getElementById('posts-back-btn')?.addEventListener('click', () => showTab('chats'));
-  const chatsScreen = document.getElementById('screen-chats');
-  const allChip = document.querySelector('#chat-filters [data-filter="all"]');
-  const unreadChip = document.querySelector('#chat-filters [data-filter="unread"]');
-  const groupsChip = document.querySelector('#chat-filters [data-filter="groups"]');
-
-  const setArchiveMode = (active) => {
-    state.filter = active ? 'archived' : 'all';
-    chatsScreen?.classList.toggle('archive-mode', active);
-    if (chatsScreen) {
-      const title = chatsScreen.querySelector('.header-title');
-      if (title) title.textContent = active ? 'Archived Chats' : 'DARK CHAT';
-    }
-    const backBtn = document.getElementById('archive-back-btn');
-    if (backBtn) backBtn.classList.toggle('hidden', !active);
-    document.querySelectorAll('#chat-filters .chip').forEach((c) => {
-      c.classList.toggle('active', !active && c.dataset.filter === 'all');
-    });
-    renderChats();
-  };
-
-  allChip?.addEventListener('click', () => exitArchiveMode());
-  unreadChip?.addEventListener('click', () => setArchiveMode(false));
-  groupsChip?.addEventListener('click', () => setArchiveMode(false));
   document.getElementById('archive-back-btn')?.addEventListener('click', () => exitArchiveMode());
   document.getElementById('drawer-admin')?.addEventListener('click', () => {
     closeDrawer();
     openAdminPanel();
   });
-  document.getElementById('chats-list')?.addEventListener('click', (event) => {
-    if (event.target.closest('#archived-entry')) setArchiveMode(true);
-  });
   drawer?.querySelector('[data-drawer-filter]')?.addEventListener('click', () => {
     closeDrawer();
     showTab('chats');
-    setArchiveMode(true);
+    state.filter = 'archived';
+    renderFolderTabs();
+    renderChats();
   });
   document.getElementById('header-more-btn')?.addEventListener('click', () => menuBtn?.click());
   const syncDrawerProfile = () => {
@@ -424,14 +403,15 @@ function wireEvents() {
   });
   on('user:profile-updated', applyUserProfileUpdate);
   on('data:refresh-conversations', () => loadConversations());
-  on('notification:open-chat', async ({ conversationId }) => {
+  on('notification:open-chat', async ({ conversationId, messageId } = {}) => {
     try {
       await refreshConversations();
       const conv = state.conversations.find((item) => String(item.id) === String(conversationId));
       if (!conv) return toast('Chat is no longer available');
       closeSheet();
       showTab('chats');
-      emit('chat:open', conv);
+      if (messageId) emit('chat:open-and-scroll', { conv, messageId });
+      else emit('chat:open', conv);
     } catch { toast('Could not open that chat'); }
   });
   on('notification:open-friend-requests', () => {
@@ -442,12 +422,26 @@ function wireEvents() {
     closeSheet();
     openMessageRequestsScreen('incoming');
   });
+  on('support:open', (opts) => openSupportHub(opts || {}));
   on('admin:open', () => openAdminPanel());
   on('admin:open-panel', () => openAdminPanel());
   on('chat:open', (conv) => {
     showTab(currentTab === 'message-requests' ? 'chats' : currentTab);
     history.pushState({ app: true, tab: currentTab, chat: true }, '', `#${currentTab}/chat`);
     openConversation(conv);
+  });
+  on('chat:open-and-scroll', async ({ conv, messageId } = {}) => {
+    if (!conv) return;
+    showTab('chats');
+    history.pushState({ app: true, tab: 'chats', chat: true }, '', '#chats/chat');
+    await openConversation(conv, { skipScrollToEnd: Boolean(messageId) });
+    if (messageId) await scrollToMessageDeep(messageId);
+  });
+  on('reminder:due', (payload) => {
+    const label = payload?.note || payload?.conversationTitle || 'Scheduled chat reminder';
+    toast(`Reminder: ${label}`, 'info');
+    emit('data:refresh-conversations');
+    refreshUnread();
   });
   on('chat:needs-send', async ({ conversationId, content, statusReply, media }) => {
     try {

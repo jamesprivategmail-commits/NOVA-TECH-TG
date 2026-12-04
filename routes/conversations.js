@@ -20,7 +20,10 @@ const {
   getDarkPairReply,
   updateMessage,
   markConversationRead,
-  searchMessages,
+  markConversationUnread,
+  searchMessagesFiltered,
+  sanitizeMessageForViewer,
+  consumeViewOnceMessage,
   createNotification,
   uploadToStorage,
   canUsersChatDirectly,
@@ -46,6 +49,25 @@ router.get('/', async (req, res) => {
   } catch (err) {
     console.error('List conversations error:', err);
     res.status(500).json({ error: 'Failed to load conversations' });
+  }
+});
+
+// GET /api/conversations/search?q=&filter= - global search across all user's chats
+router.get('/search', async (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    const filter = String(req.query.filter || 'all').trim();
+    if (!q && filter === 'all') return res.json({ messages: [] });
+    const messages = await searchMessagesFiltered({
+      userId: req.user.id,
+      conversationId: null,
+      q,
+      filter
+    });
+    res.json({ messages });
+  } catch (err) {
+    console.error('Global search error:', err);
+    res.status(500).json({ error: 'Search failed' });
   }
 });
 
@@ -107,34 +129,69 @@ router.post('/dm', async (req, res) => {
   }
 });
 
-// POST /api/conversations/group { name, memberNovaIds: [] }
+// POST /api/conversations/group { name, memberNovaIds: [], memberIds: [], avatarData?, avatarUrl?, description?, whoCanPin? }
 router.post('/group', async (req, res) => {
   try {
-    const { name, memberNovaIds = [] } = req.body;
+    const { name, memberNovaIds = [], memberIds: selectedIds = [], avatarData = null, avatarUrl = null, description = '', whoCanPin = 'all' } = req.body || {};
     if (!name || !name.trim()) return res.status(400).json({ error: 'Group name is required' });
 
     const now = new Date().toISOString();
-    const memberIds = [req.user.id];
+    const memberIds = [String(req.user.id)];
     const members = {
-      [req.user.id]: { role: 'owner', joined_at: now }
+      [String(req.user.id)]: { role: 'owner', joined_at: now }
     };
 
-    for (const nid of memberNovaIds) {
-      const u = await getUserByNovaId(nid.trim().toUpperCase());
-      if (u && u.id !== req.user.id && !memberIds.includes(u.id)) {
-        memberIds.push(u.id);
-        members[u.id] = { role: 'member', joined_at: now };
+    for (const uid of (Array.isArray(selectedIds) ? selectedIds : [])) {
+      const u = await getUserById(String(uid));
+      if (u && !u.is_banned && String(u.id) !== String(req.user.id) && !memberIds.includes(String(u.id))) {
+        const privacy = u.privacy_settings || {};
+        if (privacy.whoCanAddToGroups === 'nobody') continue;
+        memberIds.push(String(u.id));
+        members[String(u.id)] = { role: 'member', joined_at: now };
       }
+    }
+
+    for (const nid of (Array.isArray(memberNovaIds) ? memberNovaIds : [])) {
+      const u = await getUserByNovaId(String(nid).trim().toUpperCase());
+      if (u && !u.is_banned && String(u.id) !== String(req.user.id) && !memberIds.includes(String(u.id))) {
+        const privacy = u.privacy_settings || {};
+        if (privacy.whoCanAddToGroups === 'nobody') continue;
+        memberIds.push(String(u.id));
+        members[String(u.id)] = { role: 'member', joined_at: now };
+      }
+    }
+
+    let finalAvatarUrl = avatarUrl ? String(avatarUrl).slice(0, 500) : null;
+    if (avatarData && typeof avatarData === 'string') {
+      const uploaded = await uploadToStorage({
+        data: avatarData,
+        mimeType: 'image/jpeg',
+        filename: `group_avatar_${Date.now()}.jpg`,
+        userId: req.user.id
+      });
+      finalAvatarUrl = uploaded.url;
     }
 
     const conv = await createConversation({
       type: 'group',
-      name: name.trim(),
+      name: name.trim().slice(0, 120),
+      description: String(description || '').trim().slice(0, 1000),
+      avatarUrl: finalAvatarUrl,
       ownerId: req.user.id,
       inviteCode: generateInviteCode(),
       memberIds,
-      members
+      members,
+      settings: {
+        who_can_pin: whoCanPin === 'admins' ? 'admins' : 'all'
+      }
     });
+
+    const io = req.app.get('io');
+    if (io) {
+      for (const mid of memberIds) {
+        io.to(`user:${mid}`).emit('conversations:refresh');
+      }
+    }
 
     res.json({ conversation: conv });
   } catch (err) {
@@ -362,11 +419,11 @@ router.patch('/:id/members/:userId/role', async (req, res) => {
   }
 });
 
-// PUT /api/conversations/:id { name, pinned, archived, muted, wallpaper } - update chat settings
+// PUT /api/conversations/:id { name, pinned, archived, muted, wallpaper, settings } - update chat settings
 router.put('/:id', async (req, res) => {
   try {
     const convId = req.params.id;
-    const { name, description, visibility, pinned, archived, muted, wallpaper, avatarUrl, inviteCode, isLocked, lockedPermissions, adminPermissions, slowModeSeconds } = req.body || {};
+    const { name, description, visibility, pinned, archived, muted, wallpaper, avatarUrl, avatarData, inviteCode, isLocked, lockedPermissions, adminPermissions, slowModeSeconds, settings: settingsPatch } = req.body || {};
 
     const conv = await getConversationById(convId);
     if (!conv) return res.status(404).json({ error: 'Conversation not found' });
@@ -377,7 +434,8 @@ router.put('/:id', async (req, res) => {
     const updates = {};
     if (name !== undefined) {
       if (!String(name).trim()) return res.status(400).json({ error: 'Name is required' });
-      if (String(conv.owner_id) !== String(req.user.id)) return res.status(403).json({ error: 'Only the owner can rename this' });
+      const canEditName = String(conv.owner_id) === String(req.user.id) || hasPermission(conv, req.user.id, 'can_edit_group_info');
+      if (!canEditName) return res.status(403).json({ error: 'Only the owner or admins can rename this' });
       updates.name = String(name).trim().slice(0, 120);
     }
     if (description !== undefined || visibility !== undefined) {
@@ -389,12 +447,41 @@ router.put('/:id', async (req, res) => {
         updates.settings = { ...(conv.settings || {}), public: String(visibility) === 'public' };
       }
     }
-    if (avatarUrl !== undefined) {
+    if (settingsPatch && typeof settingsPatch === 'object') {
+      if (!['group', 'channel'].includes(conv.type)) return res.status(400).json({ error: 'Only groups and channels have group settings' });
+      if (!hasPermission(conv, req.user.id, 'can_edit_group_info')) {
+        return res.status(403).json({ error: 'You do not have permission to change group settings' });
+      }
+      const nextSettings = { ...(conv.settings || {}), ...(updates.settings || {}) };
+      if (settingsPatch.who_can_pin && ['all', 'admins'].includes(settingsPatch.who_can_pin)) {
+        nextSettings.who_can_pin = settingsPatch.who_can_pin;
+      }
+      if (settingsPatch.who_can_edit_info && ['all', 'admin'].includes(settingsPatch.who_can_edit_info)) {
+        nextSettings.who_can_edit_info = settingsPatch.who_can_edit_info;
+      }
+      if (settingsPatch.who_can_add_members && ['all', 'admin'].includes(settingsPatch.who_can_add_members)) {
+        nextSettings.who_can_add_members = settingsPatch.who_can_add_members;
+      }
+      updates.settings = nextSettings;
+    }
+    if (avatarData && typeof avatarData === 'string') {
       if (!['group', 'channel'].includes(conv.type)) return res.status(400).json({ error: 'Only groups and channels have profile pictures' });
-      const role = conv.members?.[req.user.id]?.role || (conv.owner_id === req.user.id ? 'owner' : null);
+      const role = roleFor(conv, req.user.id);
       const isAppAdmin = isAdminNovaId(req.user.novaId, req.authUser);
       if (!['owner', 'admin'].includes(role) && !isAppAdmin) return res.status(403).json({ error: 'Only the owner or admins can change the profile picture' });
-      updates.avatar_url = String(avatarUrl).slice(0, 500);
+      const uploaded = await uploadToStorage({
+        data: avatarData,
+        mimeType: 'image/jpeg',
+        filename: `group_${convId}_${Date.now()}.jpg`,
+        userId: req.user.id
+      });
+      updates.avatar_url = uploaded.url;
+    } else if (avatarUrl !== undefined) {
+      if (!['group', 'channel'].includes(conv.type)) return res.status(400).json({ error: 'Only groups and channels have profile pictures' });
+      const role = roleFor(conv, req.user.id);
+      const isAppAdmin = isAdminNovaId(req.user.novaId, req.authUser);
+      if (!['owner', 'admin'].includes(role) && !isAppAdmin) return res.status(403).json({ error: 'Only the owner or admins can change the profile picture' });
+      updates.avatar_url = avatarUrl ? String(avatarUrl).slice(0, 500) : null;
     }
     if (inviteCode !== undefined) {
       if (!['group', 'channel'].includes(conv.type)) return res.status(400).json({ error: 'Only groups and channels have invite links' });
@@ -428,10 +515,14 @@ router.put('/:id', async (req, res) => {
     }
     if (!Object.keys(updates).length) return res.status(400).json({ error: 'Nothing to update' });
     const updated = await updateConversation(convId, updates);
+    const io = req.app.get('io');
+    if (io) {
+      io.to(`conv:${convId}`).emit('conversation:updated', { conversation: updated });
+    }
     res.json({ conversation: updated });
   } catch (err) {
     console.error('Rename conversation error:', err);
-    res.status(500).json({ error: 'Failed to rename conversation' });
+    res.status(500).json({ error: 'Failed to update conversation' });
   }
 });
 
@@ -517,12 +608,16 @@ router.post('/:id/messages', async (req, res) => {
     }
     const content = String(req.body?.content || '').trim();
     const media = req.body?.media || null;
-    let mediaUrl = req.body?.mediaUrl || null;
-    let mediaMime = req.body?.mediaMime || null;
-    let mediaType = req.body?.mediaType || null;
+    const viewOnce = Boolean(req.body?.viewOnce);
+    const codeSnippet = req.body?.codeSnippet || null;
+    let mediaUrl = req.body?.mediaUrl || media?.url || null;
+    let mediaMime = req.body?.mediaMime || media?.mime || null;
+    let mediaType = req.body?.mediaType || media?.type || null;
+    let fileName = req.body?.fileName || media?.name || null;
+    let fileSize = req.body?.fileSize || media?.size || null;
 
-    if (!content && !media && !mediaUrl) {
-      return res.status(400).json({ error: 'Message text or attachment is required' });
+    if (!content && !media && !mediaUrl && !codeSnippet) {
+      return res.status(400).json({ error: 'Message text, code snippet, or attachment is required' });
     }
 
     if (media && media.data && !mediaUrl) {
@@ -531,12 +626,16 @@ router.post('/:id/messages', async (req, res) => {
       const uploaded = await uploadToStorage({
         data: media.data,
         mimeType: media.mime || fallbackMime,
-        filename: `${media.type || 'file'}_${Date.now()}.${ext}`,
-        userId: req.user.id
+        filename: fileName || `${media.type || 'file'}_${Date.now()}.${ext}`,
+        userId: req.user.id,
+        visibility: viewOnce ? 'view_once' : 'public',
+        viewOnce,
+        conversationId: req.params.id
       });
       mediaUrl = uploaded.url;
       mediaMime = uploaded.mimeType;
       mediaType = media.type;
+      fileSize = fileSize || uploaded.size;
     }
 
     const clientMsgId = req.body?.clientMessageId;
@@ -545,11 +644,15 @@ router.post('/:id/messages', async (req, res) => {
       id: permanentId,
       senderId: req.user.id,
       content: content ? content.slice(0, 4000) : null,
-      mediaType: mediaType || (media ? media.type : null),
+      mediaType: mediaType || (media ? media.type : (codeSnippet ? 'code' : null)),
       mediaUrl: mediaUrl || null,
       mediaData: mediaUrl || null,
       mediaMime: mediaMime || (media ? media.mime : null),
       mediaDuration: media?.duration || req.body?.mediaDuration || null,
+      fileName: fileName ? String(fileName).slice(0, 150) : null,
+      fileSize: fileSize ? Number(fileSize) : null,
+      codeSnippet,
+      viewOnce,
       waveform: media?.waveform || req.body?.waveform || null,
       replyToId: req.body?.replyToId || null,
       statusReply: req.body?.statusReply || null
@@ -560,15 +663,21 @@ router.post('/:id/messages', async (req, res) => {
       userId: recipientId,
       actorId: req.user.id,
       type: 'message',
-      payload: { conversationId: String(req.params.id), messageId: message.id, preview: content.slice(0, 120) }
+      payload: {
+        conversationId: String(req.params.id),
+        messageId: message.id,
+        preview: viewOnce ? 'View once message' : (content.slice(0, 120) || fileName || 'Attachment')
+      }
     })));
-    const messagePayload = {
+    const basePayload = {
       ...message,
       display_name: sender?.display_name || 'User',
       avatar_color: sender?.avatar_color || '#0A84FF',
       avatar_url: sender?.avatar_url || null,
       is_verified: sender?.is_verified || false
     };
+    const senderPayload = sanitizeMessageForViewer(basePayload, req.user.id);
+
     let assistantMessage = null;
     const isDarkPairConversation = (conv.member_ids || []).includes('u_dark_pair') || String(req.params.id).startsWith('dm_dark_pair_');
     const commandText = content.toLowerCase();
@@ -607,9 +716,15 @@ router.post('/:id/messages', async (req, res) => {
 
     const io = req.app.get('io');
     if (io) {
-      io.to(`conv:${req.params.id}`).emit('message:new', messagePayload);
-      for (const mid of (conv.member_ids || [])) {
-        io.to(`user:${mid}`).emit('message:new', messagePayload);
+      if (viewOnce) {
+        for (const mid of (conv.member_ids || [])) {
+          io.to(`user:${mid}`).emit('message:new', sanitizeMessageForViewer(basePayload, mid));
+        }
+      } else {
+        io.to(`conv:${req.params.id}`).emit('message:new', basePayload);
+        for (const mid of (conv.member_ids || [])) {
+          io.to(`user:${mid}`).emit('message:new', basePayload);
+        }
       }
       for (let i = 0; i < recipients.length; i++) {
         if (createdNotifs[i]) {
@@ -627,10 +742,149 @@ router.post('/:id/messages', async (req, res) => {
       }
     }
 
-    res.json({ message: messagePayload, assistantMessage });
+    res.json({ message: senderPayload, assistantMessage });
   } catch (err) {
     console.error('HTTP send message error:', err);
     res.status(500).json({ error: 'Failed to send message' });
+  }
+});
+
+// POST /api/conversations/:id/messages/:messageId/consume-view-once
+router.post('/:id/messages/:messageId/consume-view-once', async (req, res) => {
+  try {
+    const conv = await getConversationById(req.params.id);
+    if (!conv) return res.status(404).json({ error: 'Conversation not found' });
+
+    const result = await consumeViewOnceMessage(req.params.id, req.params.messageId, req.user.id);
+    const io = req.app.get('io');
+    if (io) {
+      const eventPayload = {
+        conversationId: String(req.params.id),
+        messageId: String(req.params.messageId),
+        consumedByUserId: String(req.user.id),
+        consumedBy: result.consumedBy,
+        allConsumed: result.allConsumed,
+        consumedAt: result.consumedAt
+      };
+      for (const mid of (conv.member_ids || [])) {
+        io.to(`user:${mid}`).emit('message:view-once-consumed', eventPayload);
+      }
+    }
+
+    res.json({
+      ok: true,
+      revealed: result.revealed,
+      allConsumed: result.allConsumed,
+      consumedAt: result.consumedAt
+    });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ error: err.message || 'Could not open View Once message' });
+  }
+});
+
+// POST /api/conversations/:id/forward { messageId, targetConversationIds: [] }
+router.post('/:id/forward', async (req, res) => {
+  try {
+    const sourceConv = await getConversationById(req.params.id);
+    if (!sourceConv) return res.status(404).json({ error: 'Source conversation not found' });
+    const uid = String(req.user.id);
+    if (sourceConv.type !== 'channel' && !(sourceConv.member_ids || []).map(String).includes(uid)) {
+      return res.status(403).json({ error: 'Not a member of source conversation' });
+    }
+
+    const { messageId, targetConversationIds = [] } = req.body || {};
+    if (!messageId || !Array.isArray(targetConversationIds) || !targetConversationIds.length) {
+      return res.status(400).json({ error: 'Select at least one conversation to forward to' });
+    }
+
+    const orig = await getMessageById(req.params.id, messageId);
+    if (!orig || orig.deleted_for_everyone) {
+      return res.status(404).json({ error: 'Original message not found' });
+    }
+    if (orig.view_once) {
+      return res.status(403).json({ error: 'View Once messages cannot be forwarded' });
+    }
+
+    const origSender = orig.sender_id ? await getUserById(orig.sender_id) : null;
+    const sender = await getUserById(uid);
+    const forwardedResults = [];
+    const io = req.app.get('io');
+
+    for (const targetId of Array.from(new Set(targetConversationIds.map(String))).slice(0, 20)) {
+      const targetConv = await getConversationById(targetId);
+      if (!targetConv) continue;
+      if (!(targetConv.member_ids || []).map(String).includes(uid) && targetConv.type !== 'notes') continue;
+      if ((targetConv.banned_user_ids || []).map(String).includes(uid)) continue;
+      const tRole = roleFor(targetConv, uid);
+      if (targetConv.type === 'channel' && (targetConv.is_locked || !['owner', 'admin'].includes(tRole))) continue;
+      if (targetConv.type === 'group' && targetConv.is_locked && !['owner', 'admin'].includes(tRole)) continue;
+      if (targetConv.type === 'dm') {
+        const otherId = (targetConv.member_ids || []).find((m) => String(m) !== uid);
+        const otherUser = otherId ? await getUserById(otherId) : null;
+        if (sender?.blocked_user_ids?.includes(String(otherId)) || otherUser?.blocked_user_ids?.includes(uid)) continue;
+      }
+
+      const saved = await createMessage(targetId, {
+        senderId: uid,
+        content: orig.content || null,
+        mediaType: orig.media_type || null,
+        mediaUrl: orig.media_url || orig.media_data || null,
+        mediaData: orig.media_data || orig.media_url || null,
+        mediaMime: orig.media_mime || null,
+        mediaDuration: orig.media_duration || null,
+        fileName: orig.file_name || null,
+        fileSize: orig.file_size || null,
+        codeSnippet: orig.code_snippet || null,
+        waveform: orig.waveform || null,
+        forwardedFromId: orig.id,
+        forwardedFromMeta: {
+          sender_name: origSender?.display_name || 'User',
+          original_created_at: orig.created_at
+        }
+      });
+
+      const payload = {
+        ...saved,
+        display_name: sender?.display_name || 'User',
+        avatar_color: sender?.avatar_color || '#0A84FF',
+        avatar_url: sender?.avatar_url || null,
+        is_verified: Boolean(sender?.is_verified)
+      };
+      forwardedResults.push(payload);
+
+      if (io) {
+        io.to(`conv:${targetId}`).emit('message:new', payload);
+        for (const mid of (targetConv.member_ids || [])) {
+          io.to(`user:${mid}`).emit('message:new', payload);
+        }
+      }
+      const recipients = (targetConv.member_ids || []).filter((id) => String(id) !== uid);
+      for (const recipientId of recipients) {
+        const notif = await createNotification({
+          userId: recipientId,
+          actorId: uid,
+          type: 'message',
+          payload: {
+            conversationId: String(targetId),
+            messageId: saved.id,
+            preview: saved.content || saved.file_name || 'Forwarded message'
+          }
+        });
+        io?.to(`user:${recipientId}`).emit('notification:new', {
+          ...notif,
+          actor_name: sender?.display_name || 'Someone'
+        });
+      }
+    }
+
+    if (!forwardedResults.length) {
+      return res.status(403).json({ error: 'Could not forward to the selected conversations' });
+    }
+
+    res.json({ ok: true, count: forwardedResults.length, messages: forwardedResults });
+  } catch (err) {
+    console.error('Forward error:', err);
+    res.status(500).json({ error: 'Failed to forward message' });
   }
 });
 
@@ -667,12 +921,39 @@ router.post('/:id/read', async (req, res) => {
   }
 });
 
-// GET /api/conversations/:id/search
+// POST /api/conversations/:id/unread - mark conversation as unread
+router.post('/:id/unread', async (req, res) => {
+  try {
+    const conv = await getConversationById(req.params.id);
+    if (!conv) return res.status(404).json({ error: 'Conversation not found' });
+    if (conv.type !== 'channel' && !(conv.member_ids || []).includes(req.user.id)) {
+      return res.status(403).json({ error: 'Not a member of this conversation' });
+    }
+    const result = await markConversationUnread(req.params.id, req.user.id);
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    console.error('Mark unread error:', err);
+    res.status(500).json({ error: 'Failed to mark unread' });
+  }
+});
+
+// GET /api/conversations/:id/search?q=&filter=
 router.get('/:id/search', async (req, res) => {
   try {
+    const conv = await getConversationById(req.params.id);
+    if (!conv) return res.status(404).json({ error: 'Conversation not found' });
+    if (conv.type !== 'channel' && !(conv.member_ids || []).map(String).includes(String(req.user.id))) {
+      return res.status(403).json({ error: 'Not a member of this conversation' });
+    }
     const q = String(req.query.q || '').trim();
-    if (q.length < 2) return res.json({ messages: [] });
-    const messages = await searchMessages(req.params.id, q);
+    const filter = String(req.query.filter || 'all').trim();
+    if (!q && filter === 'all') return res.json({ messages: [] });
+    const messages = await searchMessagesFiltered({
+      userId: req.user.id,
+      conversationId: req.params.id,
+      q,
+      filter
+    });
     res.json({ messages });
   } catch (err) {
     console.error('Search messages error:', err);
@@ -685,6 +966,9 @@ router.patch('/:id/messages/:messageId', async (req, res) => {
   try {
     const msg = await getMessageById(req.params.id, req.params.messageId);
     if (!msg) return res.status(404).json({ error: 'Message not found' });
+    if (msg.view_once) {
+      return res.status(403).json({ error: 'View Once messages cannot be edited' });
+    }
     if (msg.sender_id !== req.user.id) {
       return res.status(403).json({ error: 'Only the sender can edit this message' });
     }
@@ -838,17 +1122,40 @@ router.post('/:id/messages/:messageId/pin', async (req, res) => {
     if (!msg) return res.status(404).json({ error: 'Message not found' });
 
     const conv = await getConversationById(req.params.id);
-    const role = conv?.members?.[req.user.id]?.role || (conv?.owner_id === req.user.id ? 'owner' : null);
-    if (!['owner', 'admin'].includes(role) && msg.sender_id !== req.user.id) {
-      return res.status(403).json({ error: 'Only group admin or sender can pin messages' });
+    if (!conv || !(conv.member_ids || []).map(String).includes(String(req.user.id))) {
+      return res.status(403).json({ error: 'Not a member of this conversation' });
+    }
+
+    const role = roleFor(conv, req.user.id);
+    const whoCanPin = conv?.settings?.who_can_pin || 'all';
+    if (['group', 'channel'].includes(conv.type) && whoCanPin === 'admins' && !['owner', 'admin'].includes(role)) {
+      return res.status(403).json({ error: 'Only group admins or owner can pin messages in this group' });
     }
 
     const pinned = !msg.pinned_at;
+    const pinnedAt = pinned ? new Date().toISOString() : null;
+    const pinnedBy = pinned ? req.user.id : null;
     await updateMessage(req.params.id, req.params.messageId, {
-      pinned_at: pinned ? new Date().toISOString() : null,
-      pinned_by: pinned ? req.user.id : null
+      pinned_at: pinnedAt,
+      pinned_by: pinnedBy
     });
-    res.json({ pinned });
+
+    const io = req.app.get('io');
+    if (io) {
+      const payload = {
+        conversationId: String(req.params.id),
+        messageId: String(req.params.messageId),
+        pinned,
+        pinned_at: pinnedAt,
+        pinned_by: pinnedBy
+      };
+      io.to(`conv:${req.params.id}`).emit('message:pinned', payload);
+      for (const mid of (conv.member_ids || [])) {
+        io.to(`user:${mid}`).emit('message:pinned', payload);
+      }
+    }
+
+    res.json({ pinned, pinned_at: pinnedAt, pinned_by: pinnedBy });
   } catch (err) {
     console.error('Pin message error:', err);
     res.status(500).json({ error: 'Failed to pin message' });

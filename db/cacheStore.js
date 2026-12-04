@@ -30,7 +30,10 @@ const defaultStore = {
   calls: {},
   storage_files: {},
   friend_requests: {},
-  message_requests: {}
+  message_requests: {},
+  support_tickets: {},
+  chat_folders: {}, // userId -> [folders]
+  message_reminders: {} // id -> reminder
 };
 
 let store = defaultStore;
@@ -51,7 +54,10 @@ function loadStore() {
         calls: { ...defaultStore.calls, ...(parsed.calls || {}) },
         storage_files: { ...defaultStore.storage_files, ...(parsed.storage_files || {}) },
         friend_requests: { ...(parsed.friend_requests || {}) },
-        message_requests: { ...(parsed.message_requests || {}) }
+        message_requests: { ...(parsed.message_requests || {}) },
+        support_tickets: { ...(parsed.support_tickets || {}) },
+        chat_folders: { ...(parsed.chat_folders || {}) },
+        message_reminders: { ...(parsed.message_reminders || {}) }
       };
     } else {
       saveStoreSync();
@@ -402,6 +408,55 @@ module.exports = {
 
   deleteMessageRequest(id) {
     delete store.message_requests[String(id)];
+    saveStoreSync();
+  },
+
+  // Support Tickets
+  setSupportTicket(ticket) {
+    if (!ticket || !ticket.id) return;
+    store.support_tickets[String(ticket.id)] = { ...ticket };
+    saveStoreSync();
+  },
+
+  getSupportTicketById(id) {
+    if (!id) return null;
+    return store.support_tickets[String(id)] || null;
+  },
+
+  getAllSupportTickets() {
+    return Object.values(store.support_tickets);
+  },
+
+  // Chat Folders (per userId)
+  getChatFolders(userId) {
+    const list = store.chat_folders[String(userId)];
+    return Array.isArray(list) ? list.map((f) => ({ ...f, conversationIds: [...(f.conversationIds || [])] })) : null;
+  },
+
+  setChatFolders(userId, folders) {
+    store.chat_folders[String(userId)] = Array.isArray(folders) ? folders : [];
+    saveStoreSync();
+    return store.chat_folders[String(userId)];
+  },
+
+  // Message Reminders
+  setMessageReminder(rem) {
+    if (!rem || !rem.id) return;
+    store.message_reminders[String(rem.id)] = { ...rem };
+    saveStoreSync();
+  },
+
+  getMessageReminderById(id) {
+    if (!id) return null;
+    return store.message_reminders[String(id)] || null;
+  },
+
+  getAllMessageReminders() {
+    return Object.values(store.message_reminders);
+  },
+
+  deleteMessageReminder(id) {
+    delete store.message_reminders[String(id)];
     saveStoreSync();
   }
 };

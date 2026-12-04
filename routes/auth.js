@@ -39,6 +39,7 @@ function publicUser(u, extras = {}) {
     id: u.id,
     novaId: u.nova_id,
     displayName: u.display_name,
+    email: u.email || null,
     avatarColor: u.avatar_color,
     avatarUrl: avatar,
     avatarData: avatar,
@@ -143,10 +144,10 @@ router.get('/me', requireAuth, async (req, res) => {
   }
 });
 
-// PUT /api/auth/me { displayName, bio, avatarData, avatarMime } - edit profile
+// PUT /api/auth/me { displayName, bio, email, avatarData, avatarMime } - edit profile
 router.put('/me', requireAuth, async (req, res) => {
   try {
-    const { displayName, bio, avatarData, avatarMime } = req.body;
+    const { displayName, bio, email, avatarData, avatarMime } = req.body;
     const updates = {};
 
     if (displayName !== undefined) {
@@ -156,6 +157,13 @@ router.put('/me', requireAuth, async (req, res) => {
     }
     if (bio !== undefined) {
       updates.bio = String(bio || '').slice(0, 160);
+    }
+    if (email !== undefined) {
+      const cleanEmail = String(email || '').trim();
+      if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        return res.status(400).json({ error: 'Please enter a valid email address' });
+      }
+      updates.email = cleanEmail || null;
     }
     if (avatarData) {
       const uploaded = await uploadToStorage({

@@ -102,6 +102,14 @@
     <symbol id="i-repeat" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></symbol>
     <symbol id="i-quote" viewBox="0 0 24 24"><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.75-2-2-2H4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2 0 4-2 6-2 6h1Zm13 0c3 0 7-1 7-8V5c0-1.25-.75-2-2-2h-4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2 0 4-2 6-2 6h1Z"/></symbol>
     <symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="m3 3 18 18"/><path d="M8.5 13.5a5 5 0 0 1 6-.8"/><path d="M5 10a10 10 0 0 1 4-2.3M2 7a15 15 0 0 1 4.5-2.5M22 7a15 15 0 0 0-7.5-3.4M19 10a10 10 0 0 0-3.5-2"/><path d="M12 20h.01"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4H9l2 2.5h7.5A2.5 2.5 0 0 1 21 9v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 18V6.5Z"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.2a2.7 2.7 0 0 1 5.2.9c0 1.8-2.7 2.3-2.7 4"/><path d="M12 17.5h.01"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4m0 0h11l-2 4.5L16 13H5"/></symbol>
+    <symbol id="i-forward" viewBox="0 0 24 24"><path d="m15 7 5 5-5 5"/><path d="M20 12H10a6 6 0 0 0-6 6v1"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
+    <symbol id="i-view-once" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="3.5 2.5"/><path d="M11 8.5 12.5 7v9.5M10 16.5h4.5"/></symbol>
   </defs>
 </svg>
 
@@ -188,6 +196,9 @@
       <span id="toggle-to-login">Already have a DARK CHAT ID? <button type="button" class="link-btn">Log in</button></span>
       <span id="toggle-to-signup" class="hidden">New here? <button type="button" class="link-btn">Create an account</button></span>
     </div>
+    <div style="margin-top:12px;text-align:center">
+      <button type="button" class="link-btn" id="auth-support-btn" style="font-size:12.5px">Account, Login &amp; Security Support</button>
+    </div>
   </div>
 </div>
 
@@ -215,6 +226,12 @@
         <button class="icon-btn hidden" id="admin-btn" aria-label="Admin panel" title="Admin panel">
           <svg class="icon"><use href="#i-shield"></use></svg>
         </button>
+        <button class="icon-btn" id="chats-global-search-btn" aria-label="Search all messages" title="Search all messages">
+          <svg class="icon"><use href="#i-search"></use></svg>
+        </button>
+        <button class="icon-btn" id="new-group-btn" aria-label="New Group" title="New Group">
+          <svg class="icon"><use href="#i-users"></use></svg>
+        </button>
         <button class="icon-btn" id="chats-msg-req-btn" aria-label="Message Requests" title="Message Requests">
           <svg class="icon"><use href="#i-message"></use></svg>
           <span class="badge hidden" id="chats-msg-req-badge">0</span>
@@ -235,10 +252,17 @@
       <svg class="icon"><use href="#i-search"></use></svg>
       <input id="chats-search" type="search" placeholder="Search conversations" autocomplete="off">
     </label>
-    <div class="chips" id="chat-filters">
-      <button class="chip active" data-filter="all" data-label="All">All</button>
-      <button class="chip" data-filter="unread" data-label="Unread">Unread</button>
-      <button class="chip" data-filter="groups" data-label="Groups">Groups</button>
+    <div class="folders-bar-wrap" id="chat-folders-row">
+      <div class="chips folders-chips" id="chat-filters">
+        <button class="chip active" data-filter="all" data-folder-id="all" data-label="All">All</button>
+        <button class="chip" data-filter="personal" data-folder-id="personal" data-label="Personal">Personal</button>
+        <button class="chip" data-filter="groups" data-folder-id="groups" data-label="Groups">Groups</button>
+        <button class="chip" data-filter="unread" data-folder-id="unread" data-label="Unread">Unread</button>
+        <button class="chip" data-filter="work" data-folder-id="work" data-label="Work">Work</button>
+      </div>
+      <button type="button" class="icon-btn folders-manage-btn" id="folders-manage-btn" aria-label="Manage chat folders" title="Manage chat folders">
+        <svg class="icon"><use href="#i-folder"></use></svg>
+      </button>
     </div>
     <div class="request-quick-strip hidden" id="chats-requests-strip"></div>
     <div class="content scroll" id="chats-list" aria-live="polite"></div>
@@ -406,10 +430,21 @@
       </div>
     </header>
 
-    <div class="chat-searchbar hidden" id="chat-searchbar">
-      <svg class="icon"><use href="#i-search"></use></svg>
-      <input id="chat-search-input" type="search" placeholder="Search in conversation" autocomplete="off">
-      <button class="icon-btn" id="chat-search-close" aria-label="Close search"><svg class="icon"><use href="#i-x"></use></svg></button>
+    <div class="chat-search-wrap hidden" id="chat-searchbar">
+      <div class="chat-searchbar">
+        <svg class="icon"><use href="#i-search"></use></svg>
+        <input id="chat-search-input" type="search" placeholder="Search messages, files, links, code..." autocomplete="off">
+        <button class="btn btn-primary btn-sm" id="chat-search-go" type="button">Find</button>
+        <button class="icon-btn" id="chat-search-close" aria-label="Close search"><svg class="icon"><use href="#i-x"></use></svg></button>
+      </div>
+      <div class="chips search-filter-chips" id="chat-search-filters">
+        <button type="button" class="chip active" data-search-filter="all">All</button>
+        <button type="button" class="chip" data-search-filter="media">Photos &amp; Videos</button>
+        <button type="button" class="chip" data-search-filter="files">Documents &amp; Files</button>
+        <button type="button" class="chip" data-search-filter="links">Links</button>
+        <button type="button" class="chip" data-search-filter="voice">Voice</button>
+        <button type="button" class="chip" data-search-filter="code">Code</button>
+      </div>
     </div>
 
     <div class="pinned-bar hidden" id="pinned-bar"></div>
@@ -494,23 +529,32 @@
         </div>
       </div>
 
+      <!-- View Once active notice -->
+      <div class="view-once-banner hidden" id="view-once-banner">
+        <svg class="icon"><use href="#i-view-once"></use></svg>
+        <span><b>View Once active</b> · Recipient can open once. Screenshot prevention cannot be guaranteed on every device.</span>
+        <button type="button" class="icon-btn" id="view-once-banner-off" aria-label="Disable View Once"><svg class="icon"><use href="#i-x"></use></svg></button>
+      </div>
+
       <!-- Standard Composer Input & Controls -->
       <div class="composer-main-content" id="composer-main-content">
         <div class="composer-bar-row">
           <div class="composer-left-controls">
-            <button type="button" class="composer-icon-btn" id="composer-attach" aria-label="Add attachment"><svg class="icon"><use href="#i-plus"></use></svg></button>
+            <button type="button" class="composer-icon-btn" id="composer-attach" aria-label="Add attachment" title="Attachments &amp; files"><svg class="icon"><use href="#i-plus"></use></svg></button>
+            <button type="button" class="composer-icon-btn" id="composer-code-btn" aria-label="Send code snippet" title="Send code snippet"><svg class="icon"><use href="#i-code"></use></svg></button>
           </div>
           <div class="composer-input-row">
             <textarea id="composer-input" class="composer-input" rows="1" placeholder="Message" aria-label="Message" autocomplete="off"></textarea>
           </div>
           <div class="composer-right-controls">
+            <button type="button" class="composer-icon-btn" id="composer-view-once-btn" aria-label="Toggle View Once" aria-pressed="false" title="View Once message"><svg class="icon"><use href="#i-view-once"></use></svg></button>
             <button type="button" class="composer-icon-btn" id="composer-sticker" aria-label="Stickers" title="Stickers"><svg class="icon"><use href="#i-smile"></use></svg></button>
             <button type="button" class="composer-icon-btn" id="composer-voice" aria-label="Record voice note" title="Record voice note"><svg class="icon"><use href="#i-mic"></use></svg></button>
           </div>
         </div>
         <div class="emoji-picker hidden" id="emoji-picker" aria-label="Custom emojis"></div>
       </div>
-      <input type="file" id="attach-input" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.txt" class="hidden">
+      <input type="file" id="attach-input" class="hidden">
     </form>
   </section>
 
@@ -546,6 +590,7 @@
       <button class="call-btn" id="call-speaker" aria-label="Turn speaker on" title="Audio speaker" aria-pressed="false"><svg class="icon"><use href="#i-volume-off"></use></svg></button>
       <button class="call-btn" id="call-camera" aria-label="Toggle camera" title="Toggle camera"><svg class="icon"><use href="#i-video"></use></svg></button>
       <button class="call-btn hidden" id="call-flip" aria-label="Switch camera" title="Switch camera"><svg class="icon"><use href="#i-camera-switch"></use></svg></button>
+      <button class="call-btn hidden" id="call-participants-btn" aria-label="Participants" title="Call participants"><svg class="icon"><use href="#i-users"></use></svg></button>
       <button class="call-btn call-btn-danger" id="call-end" aria-label="End call" title="End call"><svg class="icon"><use href="#i-phone-off"></use></svg></button>
     </div>
     <div class="call-incoming" id="call-incoming" hidden>
@@ -603,6 +648,7 @@
     <div class="drawer-group"><span class="drawer-section-label">DARK CHAT</span>
       <button class="drawer-row" data-drawer-tab="status"><span class="drawer-row-icon cyan"><svg class="icon"><use href="#i-status"></use></svg></span><span>Status</span></button>
       <button class="drawer-row" data-drawer-tab="posts"><span class="drawer-row-icon purple"><svg class="icon"><use href="#i-updates"></use></svg></span><span>Updates</span></button>
+      <button class="drawer-row" id="drawer-support"><span class="drawer-row-icon blue"><svg class="icon"><use href="#i-help"></use></svg></span><span>Help &amp; Support</span></button>
       <button class="drawer-row hidden" id="drawer-install"><span class="drawer-row-icon red"><svg class="icon"><use href="#i-download"></use></svg></span><span>Install App</span></button>
     </div>
     <div class="drawer-footer">

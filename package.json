@@ -10,7 +10,7 @@
     "dev": "node server.js",
     "build": "echo 'Build complete'",
     "start": "node server.js",
-    "lint": "node -e \"const fs=require('fs'),path=require('path'),{execFileSync}=require('child_process');const dirs=['.', 'db', 'middleware', 'routes', 'sockets', 'public/js'];for(const d of dirs){for(const f of fs.readdirSync(d)){if(f.endsWith('.js')&&!f.endsWith('.min.js')){execFileSync(process.execPath,['--check',path.join(d,f)],{stdio:'inherit'});}}}\"",
+    "lint": "node -e \"const fs=require('fs'),path=require('path'),{execFileSync}=require('child_process');const dirs=['.', 'db', 'middleware', 'routes', 'services', 'sockets', 'public/js'];for(const d of dirs){for(const f of fs.readdirSync(d)){if(f.endsWith('.js')&&!f.endsWith('.min.js')){execFileSync(process.execPath,['--check',path.join(d,f)],{stdio:'inherit'});}}}\"",
     "migrate": "node db/migrate.js",
     "cap:sync": "npx cap sync",
     "cap:add:android": "npx cap add android",
@@ -28,6 +28,7 @@
     "express": "^4.19.2",
     "firebase": "^12.19.0",
     "jsonwebtoken": "^9.0.2",
+    "nodemailer": "^10.6.3",
     "pg": "^8.12.0",
     "socket.io": "^4.7.5"
   },

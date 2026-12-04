@@ -27,7 +27,7 @@ const DEFAULT_ADMIN_PERMISSIONS = {
 function roleFor(conv, userId) {
   if (!conv || userId == null) return null;
   const id = String(userId);
-  return id === String(conv.owner_id) ? 'owner' : (conv.members?.[id]?.role || (conv.member_ids || []).includes(id) ? 'member' : null);
+  return id === String(conv.owner_id) ? 'owner' : (conv.members?.[id]?.role || ((conv.member_ids || []).includes(id) ? 'member' : null));
 }
 
 function rankFor(role) { return ROLE_RANK[role] || 0; }
@@ -71,6 +71,7 @@ function managementDefaults(data = {}) {
       public: data.visibility === 'public' || Boolean(data.settings?.public),
       who_can_edit_info: data.settings?.who_can_edit_info || 'admin',
       who_can_add_members: data.settings?.who_can_add_members || 'all',
+      who_can_pin: data.settings?.who_can_pin || 'all',
       ...(data.settings || {})
     },
     audit_log: Array.isArray(data.auditLog || data.audit_log) ? (data.auditLog || data.audit_log) : []

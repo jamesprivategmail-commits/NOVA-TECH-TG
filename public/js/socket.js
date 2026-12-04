@@ -46,6 +46,11 @@ export function connectSocket() {
     socket.on('message:new', (msg) => emit('message:new', msg));
     socket.on('message:reaction', (payload) => emit('message:reaction', payload));
     socket.on('message:updated', (payload) => emit('message:updated', payload));
+    socket.on('message:view-once-consumed', (payload) => emit('message:view-once-consumed', payload));
+    socket.on('message:pinned', (payload) => emit('message:pinned', payload));
+    socket.on('conversation:updated', (payload) => emit('conversation:updated', payload));
+    socket.on('conversations:refresh', () => emit('data:refresh-conversations'));
+    socket.on('reminder:due', (payload) => emit('reminder:due', payload));
     socket.on('notification:new', (notification) => emit('notification:new', notification));
     socket.on('messages:read', (payload) => emit('messages:read', payload));
     socket.on('typing', (payload) => emit('typing', payload));
@@ -96,12 +101,12 @@ export function joinConversation(conversationId) {
   if (socket) socket.emit('conversation:join', { conversationId });
 }
 
-export function sendMessage({ conversationId, content, media, replyToId, statusReply, clientMessageId }) {
+export function sendMessage({ conversationId, content, media, viewOnce = false, codeSnippet = null, fileName = null, fileSize = null, replyToId, statusReply, clientMessageId }) {
   return new Promise((resolve) => {
     if (!socket || !socket.connected) return resolve({ error: 'Socket not connected' });
     let settled = false;
-    const timer = setTimeout(() => { if (!settled) { settled = true; resolve({ error: 'Send timed out' }); } }, 2000);
-    socket.emit('message:send', { conversationId, content, media, replyToId, statusReply, clientMessageId }, (ack) => {
+    const timer = setTimeout(() => { if (!settled) { settled = true; resolve({ error: 'Send timed out' }); } }, 4500);
+    socket.emit('message:send', { conversationId, content, media, viewOnce, codeSnippet, fileName, fileSize, replyToId, statusReply, clientMessageId }, (ack) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);

@@ -53,6 +53,18 @@ service cloud.firestore {
       allow read, write: if isSignedIn();
     }
 
+    match /support_tickets/{ticketId} {
+      allow read, write: if isSignedIn();
+    }
+
+    match /chat_folders/{folderId} {
+      allow read, write: if isSignedIn();
+    }
+
+    match /message_reminders/{reminderId} {
+      allow read, write: if isSignedIn();
+    }
+
     match /system/{docId} {
       allow read, write: if isSignedIn();
     }

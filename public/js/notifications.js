@@ -61,6 +61,8 @@ function notificationText(n) {
     case 'friend_accepted': return `${actor} accepted your friend request`;
     case 'message_request': return `${actor} sent you a message request`;
     case 'message_accepted': return `${actor} accepted your message request`;
+    case 'reminder': return n.payload?.note ? `Reminder: ${n.payload.note}` : `Reminder for ${n.payload?.conversationTitle || 'a chat'}`;
+    case 'support_update': return `Support updated your report (${n.payload?.status || 'updated'})`;
     default: return n.payload?.text || `${actor} sent a notification`;
   }
 }
@@ -74,6 +76,10 @@ function notificationIcon(type) {
     case 'friend_request':
     case 'friend_accepted':
       return 'user-plus';
+    case 'reminder':
+      return 'clock';
+    case 'support_update':
+      return 'help';
     case 'call':
       return 'phone';
     case 'like':
@@ -134,12 +140,14 @@ async function loadNotifications() {
         } catch { /* ignore */ }
       }
       if (!notification) return;
-      if ((notification.type === 'message' || notification.type === 'message_accepted') && notification.payload?.conversationId) {
+      if ((notification.type === 'message' || notification.type === 'message_accepted' || notification.type === 'reminder') && notification.payload?.conversationId) {
         emit('notification:open-chat', { conversationId: notification.payload.conversationId });
       } else if (notification.type === 'friend_request' || notification.type === 'friend_accepted') {
         emit('notification:open-friend-requests');
       } else if (notification.type === 'message_request') {
         emit('notification:open-message-requests');
+      } else if (notification.type === 'support_update') {
+        emit('support:open', { defaultTab: 'mine' });
       }
     }));
   } catch (err) {

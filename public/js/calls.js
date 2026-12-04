@@ -7,7 +7,7 @@ import {
   startGroupCall, joinGroupCall, signalGroupCall, mediaStateGroupCall, leaveGroupCall, endGroupCall
 } from './socket.js';
 import {
-  $, avatar, icon, escapeHtml, toast, confirmSheet
+  $, avatar, icon, escapeHtml, toast, confirmSheet, openSheet, closeSheet
 } from './ui.js';
 
 const ICE_SERVERS = [
@@ -178,6 +178,7 @@ export function initCalls() {
     speaker: $('#call-speaker'),
     camera: $('#call-camera'),
     flip: $('#call-flip'),
+    participantsBtn: $('#call-participants-btn'),
     end: $('#call-end'),
     accept: $('#call-accept'),
     decline: $('#call-decline'),
@@ -194,6 +195,7 @@ export function initCalls() {
   els.speaker?.addEventListener('click', toggleSpeaker);
   els.camera?.addEventListener('click', toggleCamera);
   els.flip?.addEventListener('click', flipCamera);
+  els.participantsBtn?.addEventListener('click', openCallParticipantsSheet);
   els.end?.addEventListener('click', onEndButtonClicked);
   els.accept?.addEventListener('click', acceptIncoming);
   els.decline?.addEventListener('click', () => endCall('declined'));
@@ -251,6 +253,14 @@ async function startCall(conversation, kind, forceGroup = false, joinOnly = fals
   }
 
   if (isGroup) {
+    if (!joinOnly) {
+      const ok = await confirmSheet({
+        title: `Start Group ${kind === 'video' ? 'Video' : 'Voice'} Call?`,
+        message: `All members in "${conversation.name || 'this group'}" will be notified and invited to join this ${kind} call.`,
+        confirmText: 'Start Call'
+      });
+      if (!ok) return;
+    }
     startGroupCallSession(conversation, kind, joinOnly);
   } else {
     startDmCallSession(conversation, kind);
@@ -1075,6 +1085,9 @@ function showCallUi(conversation, peer, kind, stateText, direction) {
   if (els.flip) {
     els.flip.classList.toggle('hidden', kind !== 'video');
   }
+  if (els.participantsBtn) {
+    els.participantsBtn.classList.toggle('hidden', !session?.isGroup);
+  }
   if (els.mute) {
     els.mute.classList.remove('off');
     els.mute.innerHTML = icon('mic');
@@ -1241,6 +1254,45 @@ function expandCall() {
   els.screen.hidden = false;
 }
 
+function openCallParticipantsSheet() {
+  if (!session?.isGroup) return;
+  const rows = [
+    {
+      name: state.me?.displayName || 'You',
+      me: true,
+      muted: session.muted,
+      cameraOff: session.cameraOff,
+      speaking: false,
+      user: state.me
+    },
+    ...Array.from(session.peers.values()).map((p) => ({
+      name: p.info?.displayName || p.info?.display_name || 'Participant',
+      me: false,
+      muted: p.muted,
+      cameraOff: p.cameraOff,
+      speaking: p.isSpeaking,
+      user: p.info
+    }))
+  ];
+  openSheet({
+    title: `Participants (${rows.length})`,
+    body: `<div class="sheet-body">${rows.map((r) => `
+      <div class="option">
+        <span>${avatar(r.user || { displayName: r.name }, { size: 'sm' })}</span>
+        <span class="option-copy">
+          <b>${escapeHtml(r.name)}${r.me ? ' (You)' : ''}</b>
+          <small>${r.muted ? 'Muted' : (r.speaking ? 'Speaking...' : 'Audio active')}${session.kind === 'video' ? (r.cameraOff ? ' · Camera off' : ' · Video on') : ''}</small>
+        </span>
+        <span class="muted">${icon(r.muted ? 'mic-off' : 'mic')}</span>
+      </div>
+    `).join('')}</div>`,
+    footer: `<div class="sheet-pad"><button type="button" class="btn btn-ghost btn-block" id="call-parts-close">Close</button></div>`,
+    onMount(sheet) {
+      sheet.querySelector('#call-parts-close')?.addEventListener('click', closeSheet);
+    }
+  });
+}
+
 // ----------------------------------------------------
 // END OR LEAVE CALL
 // ----------------------------------------------------
@@ -1250,13 +1302,17 @@ async function onEndButtonClicked() {
   if (session.isGroup && session.peers.size > 0) {
     const isOwner = session.call?.initiator_id === state.me?.id;
     if (isOwner) {
-      confirmSheet({
+      openSheet({
         title: 'Group Call',
-        message: 'Do you want to leave or end the call for everyone?',
-        confirmText: 'Leave Call',
-        dangerText: 'End Call for Everyone',
-        onConfirm: () => leaveCurrentGroupCall(),
-        onDanger: () => endCall('ended')
+        body: `<div class="sheet-pad"><p class="muted">Do you want to leave the call or end it for everyone?</p></div>`,
+        footer: `<div class="sheet-pad stack" style="gap:8px">
+          <button type="button" class="btn btn-ghost btn-block" id="gc-leave-btn">Leave Call</button>
+          <button type="button" class="btn btn-danger btn-block" id="gc-end-all-btn">End Call for Everyone</button>
+        </div>`,
+        onMount(sheet) {
+          sheet.querySelector('#gc-leave-btn')?.addEventListener('click', () => { closeSheet(); leaveCurrentGroupCall(); });
+          sheet.querySelector('#gc-end-all-btn')?.addEventListener('click', () => { closeSheet(); endCall('ended'); });
+        }
       });
       return;
     } else {
@@ -1357,6 +1413,7 @@ function cleanup() {
   if (els.speaker) els.speaker.innerHTML = icon('volume-off');
   els.camera?.classList.remove('off');
   els.flip?.classList.add('hidden');
+  els.participantsBtn?.classList.add('hidden');
   if (els.mute) els.mute.innerHTML = icon('mic');
   if (els.camera) {
     els.camera.innerHTML = icon('video');

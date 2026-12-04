@@ -2,6 +2,7 @@
 import { api, ApiError } from './api.js';
 import { state, saveToken, saveCachedMe, clearSession, emit } from './state.js';
 import { $, toast, setBusy, icon } from './ui.js';
+import { openSupportHub } from './support.js';
 
 let els = {};
 
@@ -46,6 +47,13 @@ export function initAuth() {
       input.type = show ? 'text' : 'password';
       btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
       btn.innerHTML = icon(show ? 'eye-off' : 'eye');
+    });
+  });
+  $('#auth-support-btn')?.addEventListener('click', () => {
+    openSupportHub({
+      defaultTab: 'account_security',
+      guestMode: true,
+      prefillAccountId: els.loginNovaId?.value.trim() || ''
     });
   });
 }

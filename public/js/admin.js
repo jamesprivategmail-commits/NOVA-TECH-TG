@@ -1,9 +1,9 @@
-// admin.js - admin panel: real account state, ban/unban, verify/unverify
-import { api } from './api.js';
+// admin.js - admin panel: account state, channel verification, and Support & Reports Management
+import { api, mediaSrc } from './api.js';
 import { state } from './state.js';
 import {
-  $, avatar, icon, escapeHtml, emptyState, errorState, skeletonList, toast,
-  openSheet, closeSheet, confirmSheet, promptSheet, verifyBadge
+  $, avatar, icon, escapeHtml, emptyState, errorState, skeletonList, toast, timeAgo,
+  openSheet, confirmSheet, promptSheet, verifyBadge
 } from './ui.js';
 
 let seq = 0;
@@ -13,28 +13,78 @@ export function initAdmin() {
   btn?.addEventListener('click', openAdminPanel);
 }
 
-export function openAdminPanel() {
+export function openAdminPanel(defaultTab = 'users') {
+  let activeTab = defaultTab || 'users';
+  let supportStatusFilter = 'all';
+
   openSheet({
     title: 'Admin panel',
     body: `
+      <div class="tabs req-subtabs" id="admin-tabs">
+        <button type="button" data-adm-tab="users" class="${activeTab === 'users' ? 'active' : ''}">Users</button>
+        <button type="button" data-adm-tab="channels" class="${activeTab === 'channels' ? 'active' : ''}">Channels</button>
+        <button type="button" data-adm-tab="support" class="${activeTab === 'support' ? 'active' : ''}">Support &amp; Reports</button>
+      </div>
       <div class="sheet-pad">
         <div id="admin-error" class="alert alert-error hidden"></div>
         <label class="field">
-          <input class="input" id="admin-search" placeholder="Search by name or DARK CHAT ID" autocomplete="off">
+          <input class="input" id="admin-search" placeholder="Search users, channels, or support tickets..." autocomplete="off">
         </label>
+        <div class="chips hidden" id="admin-support-filters" style="padding:8px 0 0">
+          <button type="button" class="chip active" data-sup-st="all">All</button>
+          <button type="button" class="chip" data-sup-st="open">Open</button>
+          <button type="button" class="chip" data-sup-st="investigating">Investigating</button>
+          <button type="button" class="chip" data-sup-st="resolved">Resolved</button>
+          <button type="button" class="chip" data-sup-st="dismissed">Dismissed</button>
+        </div>
       </div>
-      <div class="settings-group-title">Users</div>
       <div class="sheet-body" id="admin-users"></div>
-      <div class="settings-group-title">Channels</div>
-      <div class="sheet-body" id="admin-channels"></div>`,
+      <div class="sheet-body hidden" id="admin-channels"></div>
+      <div class="sheet-body hidden" id="admin-support"></div>`,
     onMount(sheet) {
-      let t;
-      sheet.querySelector('#admin-search').addEventListener('input', (e) => {
-        clearTimeout(t);
-        t = setTimeout(() => { loadAdminUsers(e.target.value.trim()); loadAdminChannels(e.target.value.trim()); }, 300);
+      const searchEl = sheet.querySelector('#admin-search');
+      const supFilters = sheet.querySelector('#admin-support-filters');
+      const panes = {
+        users: sheet.querySelector('#admin-users'),
+        channels: sheet.querySelector('#admin-channels'),
+        support: sheet.querySelector('#admin-support')
+      };
+
+      const refreshCurrent = () => {
+        const q = searchEl?.value.trim() || '';
+        if (activeTab === 'users') loadAdminUsers(q);
+        else if (activeTab === 'channels') loadAdminChannels(q);
+        else loadAdminSupport(supportStatusFilter, q);
+      };
+
+      const switchTab = (tab) => {
+        activeTab = tab;
+        sheet.querySelectorAll('[data-adm-tab]').forEach((b) => b.classList.toggle('active', b.dataset.admTab === tab));
+        Object.entries(panes).forEach(([k, el]) => el?.classList.toggle('hidden', k !== tab));
+        supFilters?.classList.toggle('hidden', tab !== 'support');
+        refreshCurrent();
+      };
+
+      sheet.querySelector('#admin-tabs')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-adm-tab]');
+        if (btn) switchTab(btn.dataset.admTab);
       });
-      loadAdminUsers('');
-      loadAdminChannels('');
+
+      supFilters?.addEventListener('click', (e) => {
+        const chip = e.target.closest('[data-sup-st]');
+        if (!chip) return;
+        supportStatusFilter = chip.dataset.supSt;
+        supFilters.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === chip));
+        loadAdminSupport(supportStatusFilter, searchEl?.value.trim() || '');
+      });
+
+      let t;
+      searchEl?.addEventListener('input', () => {
+        clearTimeout(t);
+        t = setTimeout(refreshCurrent, 280);
+      });
+
+      switchTab(activeTab);
     }
   });
 }
@@ -49,7 +99,6 @@ async function loadAdminUsers(search) {
   try {
     const res = await api.adminUsers(search);
     if (local !== seq) return;
-    // defensive dedupe by id in case a page is delivered twice
     const seen = new Set();
     const users = (res.users || []).filter((u) => {
       if (!u || seen.has(u.id)) return false;
@@ -86,6 +135,102 @@ async function loadAdminChannels(search) {
     list.querySelectorAll('[data-channel-verify]').forEach((button) => button.addEventListener('click', () => runChannel(() => api.adminVerifyChannel(button.dataset.channelVerify), 'Channel verified', search)));
     list.querySelectorAll('[data-channel-unverify]').forEach((button) => button.addEventListener('click', () => runChannel(() => api.adminUnverifyChannel(button.dataset.channelUnverify), 'Channel verification removed', search)));
   } catch (error) { list.innerHTML = `<div class="sheet-pad alert alert-error">${escapeHtml(error.message || 'Could not load channels')}</div>`; }
+}
+
+async function loadAdminSupport(status = 'all', search = '') {
+  const list = $('#admin-support');
+  if (!list) return;
+  list.innerHTML = skeletonList(4);
+  try {
+    const res = await api.adminSupportTickets(status, search);
+    const tickets = res.tickets || [];
+    if (!tickets.length) {
+      list.innerHTML = emptyState({
+        iconName: 'help',
+        title: 'No support tickets',
+        subtitle: status !== 'all' ? `No ${status} tickets match this filter.` : 'Submitted reports and support requests appear here.'
+      });
+      return;
+    }
+    list.innerHTML = tickets.map((t) => {
+      const evidenceHtml = Array.isArray(t.evidence_urls) && t.evidence_urls.length
+        ? `<div class="support-shots-grid" style="margin-top:6px">${t.evidence_urls.map((ev) => {
+            const url = mediaSrc(ev.url || ev);
+            return `<button type="button" class="support-shot-item" data-view-shot="${escapeHtml(url)}" title="Inspect evidence"><img src="${escapeHtml(url)}" alt="Evidence"></button>`;
+          }).join('')}</div>`
+        : '';
+      return `<div class="support-ticket-card admin-ticket" data-ticket-id="${escapeHtml(t.id)}">
+        <div class="support-ticket-top">
+          <b>${escapeHtml(t.category || t.type)}</b>
+          <span class="support-status-pill status-${escapeHtml(t.status)}">${escapeHtml(t.status)}</span>
+        </div>
+        <div class="support-ticket-meta" style="margin-top:4px">
+          <span>From: <b>${escapeHtml(t.submitter_name || 'Guest')}</b> (${escapeHtml(t.submitter_nova_id || 'N/A')})</span>
+          <span>${escapeHtml(timeAgo(t.created_at))}</span>
+        </div>
+        ${t.submitter_email ? `<div class="muted" style="font-size:12px">Email: ${escapeHtml(t.submitter_email)}</div>` : ''}
+        ${t.reported_name || t.reported_nova_id ? `<div class="muted" style="font-size:12px">Reported User: ${escapeHtml(t.reported_name || '')} (${escapeHtml(t.reported_nova_id || t.reported_user_id || '')})</div>` : ''}
+        ${t.reported_message_id ? `<div class="muted" style="font-size:12px">Message ID: ${escapeHtml(t.reported_message_id)}${t.reported_message_preview ? ` · "${escapeHtml(t.reported_message_preview)}"` : ''}</div>` : ''}
+        <div class="support-ticket-desc">${escapeHtml(t.description)}</div>
+        ${evidenceHtml}
+        ${t.admin_notes ? `<div class="support-admin-note"><b>Admin Notes:</b> ${escapeHtml(t.admin_notes)}</div>` : ''}
+        <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap">
+          <select class="input" data-ticket-status="${escapeHtml(t.id)}" style="min-height:36px;flex:1;min-width:140px">
+            ${['open', 'investigating', 'resolved', 'dismissed'].map((s) => `<option value="${s}" ${t.status === s ? 'selected' : ''}>Status: ${s}</option>`).join('')}
+          </select>
+          <button type="button" class="btn btn-ghost btn-sm" data-ticket-note="${escapeHtml(t.id)}">${icon('edit')} Note</button>
+        </div>
+      </div>`;
+    }).join('');
+
+    list.querySelectorAll('[data-view-shot]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const viewer = $('#viewer');
+        if (!viewer) return;
+        viewer.hidden = false;
+        viewer.innerHTML = `<div class="viewer-stage"><img src="${escapeHtml(btn.dataset.viewShot)}" alt="Evidence"></div>
+          <div class="viewer-foot"><button class="btn btn-ghost btn-block" id="adm-shot-close">Close</button></div>`;
+        viewer.querySelector('#adm-shot-close')?.addEventListener('click', () => { viewer.hidden = true; viewer.innerHTML = ''; });
+      });
+    });
+
+    list.querySelectorAll('[data-ticket-status]').forEach((sel) => {
+      sel.addEventListener('change', async () => {
+        const id = sel.dataset.ticketStatus;
+        try {
+          await api.adminUpdateSupportTicket(id, { status: sel.value });
+          toast('Ticket status updated', 'success');
+          loadAdminSupport(status, search);
+        } catch (err) {
+          toast(err.message || 'Could not update status');
+        }
+      });
+    });
+
+    list.querySelectorAll('[data-ticket-note]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.ticketNote;
+        const ticket = tickets.find((x) => String(x.id) === String(id));
+        const note = await promptSheet({
+          title: 'Admin Investigation Note',
+          label: 'Notes (visible to user on resolution)',
+          value: ticket?.admin_notes || '',
+          confirmText: 'Save Note',
+          multiline: true
+        });
+        if (note === null) return;
+        try {
+          await api.adminUpdateSupportTicket(id, { adminNotes: note });
+          toast('Admin note saved', 'success');
+          openAdminPanel('support');
+        } catch (err) {
+          toast(err.message || 'Could not save note');
+        }
+      });
+    });
+  } catch (err) {
+    list.innerHTML = `<div class="sheet-pad alert alert-error">${escapeHtml(err.message || 'Could not load support tickets')}</div>`;
+  }
 }
 
 function channelRow(channel) {

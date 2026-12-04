@@ -15,6 +15,9 @@
         "isVerified": { "type": "boolean", "description": "Whether the user has a verified checkmark" },
         "isBanned": { "type": "boolean", "description": "Whether the user account is banned" },
         "banReason": { "type": "string", "description": "Reason for banning if applicable" },
+        "email": { "type": "string", "description": "Optional user email address" },
+        "hideOnline": { "type": "boolean", "description": "Hide online presence status from others" },
+        "hideLastSeen": { "type": "boolean", "description": "Hide last seen timestamp from others" },
         "friends": { "type": "array", "description": "Array of mutually accepted friend user IDs" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Account creation timestamp" },
         "lastSeen": { "type": "string", "format": "date-time", "description": "Last seen active timestamp" }
@@ -30,6 +33,8 @@
         "type": { "type": "string", "enum": ["dm", "group", "channel"], "description": "Conversation type" },
         "name": { "type": "string", "description": "Title of the group or channel" },
         "avatarColor": { "type": "string", "description": "Hex avatar background color" },
+        "avatarUrl": { "type": "string", "description": "Optional group or channel avatar image URL" },
+        "settings": { "type": "object", "description": "Conversation governance settings such as who_can_pin" },
         "ownerId": { "type": "string", "description": "User ID of conversation owner" },
         "inviteCode": { "type": "string", "description": "Unique invite code for public join" },
         "memberIds": { "type": "array", "description": "Array of user IDs who are members" },
@@ -50,13 +55,20 @@
         "conversationId": { "type": "string", "description": "ID of parent conversation" },
         "senderId": { "type": "string", "description": "User ID of sender" },
         "content": { "type": "string", "description": "Text body of the message" },
-        "mediaType": { "type": "string", "enum": ["image", "voice", "video", "audio", "sticker", "file"], "description": "Optional media type" },
+        "mediaType": { "type": "string", "enum": ["image", "voice", "video", "audio", "sticker", "file", "code"], "description": "Optional media or snippet type" },
         "mediaUrl": { "type": "string", "description": "Firebase Storage download URL" },
         "mediaMime": { "type": "string", "description": "MIME type of uploaded media" },
+        "fileName": { "type": "string", "description": "Original filename for attached files" },
+        "fileSize": { "type": "number", "description": "Attachment file size in bytes" },
+        "codeSnippet": { "type": "object", "description": "Structured code snippet metadata (language, filename, code)" },
         "mediaDuration": { "type": "number", "description": "Duration in seconds for voice notes" },
         "waveform": { "type": "array", "description": "Waveform amplitude samples for voice notes" },
         "replyToId": { "type": "string", "description": "ID of parent message if reply" },
         "forwardedFromId": { "type": "string", "description": "ID of original message if forwarded" },
+        "forwardedFromMeta": { "type": "object", "description": "Origin conversation/sender metadata when forwarded" },
+        "viewOnce": { "type": "boolean", "description": "Whether message content expires after a single view per recipient" },
+        "viewOnceConsumedBy": { "type": "object", "description": "Map of user ID to ISO consumption timestamp" },
+        "viewOnceExpiredGlobal": { "type": "boolean", "description": "True once all recipients have consumed the view-once content" },
         "deletedForEveryone": { "type": "boolean", "description": "Whether message was revoked for everyone" },
         "deletedAt": { "type": "string", "format": "date-time", "description": "Timestamp of deletion" },
         "pinnedAt": { "type": "string", "format": "date-time", "description": "Timestamp when message was pinned" },
@@ -202,6 +214,60 @@
         "updated_at": { "type": "string", "format": "date-time", "description": "Last update timestamp" }
       },
       "required": ["id", "sender_id", "recipient_id", "status", "created_at"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Support inquiries, bug reports, security reports, and abuse/message reports",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique support ticket ID" },
+        "category": { "type": "string", "enum": ["contact_support", "report_user", "report_message", "report_bug", "account_security"], "description": "Ticket category" },
+        "reason": { "type": "string", "description": "Selected reason tag" },
+        "subject": { "type": "string", "description": "Ticket subject" },
+        "description": { "type": "string", "description": "Detailed report description" },
+        "status": { "type": "string", "enum": ["open", "investigating", "resolved", "dismissed"], "description": "Moderation status" },
+        "reporter_id": { "type": "string", "description": "Submitting user ID if authenticated" },
+        "reporter_username": { "type": "string", "description": "Submitting user display name or DARK CHAT ID" },
+        "reporter_email": { "type": "string", "description": "Submitting user contact email" },
+        "reported_user_id": { "type": "string", "description": "Target reported user ID" },
+        "reported_message_id": { "type": "string", "description": "Target reported message ID" },
+        "attachments": { "type": "array", "description": "Uploaded evidence screenshot URLs" },
+        "admin_notes": { "type": "string", "description": "Administrator notes on investigation" },
+        "email_sent": { "type": "boolean", "description": "Whether support email notification succeeded" },
+        "created_at": { "type": "string", "format": "date-time", "description": "Submission timestamp" },
+        "updated_at": { "type": "string", "format": "date-time", "description": "Last update timestamp" }
+      },
+      "required": ["id", "category", "description", "status", "created_at"]
+    },
+    "ChatFolder": {
+      "title": "ChatFolder",
+      "description": "User-defined conversation folder",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique folder ID" },
+        "user_id": { "type": "string", "description": "Owner user ID" },
+        "name": { "type": "string", "description": "Folder display label" },
+        "conversation_ids": { "type": "array", "description": "Assigned conversation IDs" },
+        "order": { "type": "number", "description": "Sort position" },
+        "created_at": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
+      },
+      "required": ["id", "user_id", "name", "created_at"]
+    },
+    "MessageReminder": {
+      "title": "MessageReminder",
+      "description": "Scheduled reminder attached to a conversation message",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique reminder ID" },
+        "user_id": { "type": "string", "description": "Owner user ID" },
+        "conversation_id": { "type": "string", "description": "Parent conversation ID" },
+        "message_id": { "type": "string", "description": "Target message ID" },
+        "remind_at": { "type": "string", "format": "date-time", "description": "Scheduled notification timestamp" },
+        "note": { "type": "string", "description": "Reminder preview text" },
+        "delivered": { "type": "boolean", "description": "Whether reminder notification was delivered" },
+        "created_at": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
+      },
+      "required": ["id", "user_id", "conversation_id", "message_id", "remind_at", "created_at"]
     }
   },
   "firestore": {
@@ -252,6 +318,18 @@
     "/message_requests/{requestId}": {
       "schema": "MessageRequest",
       "description": "Incoming and outgoing message requests from non-friends"
+    },
+    "/support_tickets/{ticketId}": {
+      "schema": "SupportTicket",
+      "description": "Support tickets, user/message reports, bug reports, and security issues"
+    },
+    "/chat_folders/{folderId}": {
+      "schema": "ChatFolder",
+      "description": "User chat folders for organizing conversations"
+    },
+    "/message_reminders/{reminderId}": {
+      "schema": "MessageReminder",
+      "description": "Scheduled per-message reminders"
     }
   }
 }

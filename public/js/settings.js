@@ -2,6 +2,7 @@
 import { api, ApiError } from './api.js';
 import { state, emit } from './state.js';
 import { openWallpaperPicker } from './wallpaper.js';
+import { openSupportHub } from './support.js';
 import {
   $, avatar, icon, escapeHtml, toast, openSheet, closeSheet, confirmSheet, setBusy
 } from './ui.js';
@@ -227,6 +228,29 @@ export function settingsGroupHtml() {
         <span class="setting-icon" style="color:var(--danger)">${icon('logout')}</span>
         <span class="setting-copy">Log out</span>
       </button>
+    </div>
+    <div class="settings-group">
+      <div class="settings-group-title">Help &amp; Support</div>
+      <button class="setting" data-settings-action="support-contact">
+        <span class="setting-icon">${icon('help')}</span>
+        <span class="setting-copy">Contact Support<small>Complaints, enquiries, and technical assistance</small></span>
+        <span class="chevron">${icon('chevron-right')}</span>
+      </button>
+      <button class="setting" data-settings-action="support-bug">
+        <span class="setting-icon">${icon('flag')}</span>
+        <span class="setting-copy">Report a Bug<small>Attach screenshots and describe what happened</small></span>
+        <span class="chevron">${icon('chevron-right')}</span>
+      </button>
+      <button class="setting" data-settings-action="support-security">
+        <span class="setting-icon">${icon('shield')}</span>
+        <span class="setting-copy">Account &amp; Security Support<small>Report hacked accounts or suspicious activity</small></span>
+        <span class="chevron">${icon('chevron-right')}</span>
+      </button>
+      <button class="setting" data-settings-action="support-mine">
+        <span class="setting-icon">${icon('file')}</span>
+        <span class="setting-copy">My Submitted Reports<small>Track status updates from support</small></span>
+        <span class="chevron">${icon('chevron-right')}</span>
+      </button>
     </div>`;
 }
 
@@ -329,6 +353,10 @@ async function handleAction(action) {
   if (action === 'backup') { downloadBackup(); return; }
   if (action === 'about') { closeSheet(); openAboutSheet(); return; }
   if (action === 'delete-account') { closeSheet(); openDeleteAccountSheet(); return; }
+  if (action === 'support-contact') { closeSheet(); openSupportHub({ defaultTab: 'contact_support' }); return; }
+  if (action === 'support-bug') { closeSheet(); openSupportHub({ defaultTab: 'report_bug' }); return; }
+  if (action === 'support-security') { closeSheet(); openSupportHub({ defaultTab: 'account_security' }); return; }
+  if (action === 'support-mine') { closeSheet(); openSupportHub({ defaultTab: 'mine' }); return; }
 }
 
 function openChangePasswordSheet() {

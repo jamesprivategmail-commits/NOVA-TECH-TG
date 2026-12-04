@@ -218,12 +218,37 @@ async function syncRecentFromFirestore() {
     handleFirestoreError(err, OperationType.LIST, 'message_requests');
   }
 
+  try {
+    const stSnap = await getDocs(query(collection(firestoreDb, 'support_tickets'), limit(200)));
+    for (const d of stSnap.docs) {
+      const t = d.data();
+      if (t && t.id && !cacheStore.getSupportTicketById(t.id)) {
+        cacheStore.setSupportTicket(t);
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'support_tickets');
+  }
+
+  try {
+    const remSnap = await getDocs(query(collection(firestoreDb, 'message_reminders'), limit(200)));
+    for (const d of remSnap.docs) {
+      const r = d.data();
+      if (r && r.id && !cacheStore.getMessageReminderById(r.id)) {
+        cacheStore.setMessageReminder(r);
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'message_reminders');
+  }
+
   // Run immediate cleanup of any other expired statuses in cache
   cleanupExpiredStatuses();
+  cleanupExpiredViewOnceMedia();
 }
 
 // ---------------- STORAGE SERVICE ----------------
-async function uploadToStorage({ data, mimeType = 'image/jpeg', filename = 'upload.bin', userId = null, visibility = 'public', resourceType = null }) {
+async function uploadToStorage({ data, mimeType = 'image/jpeg', filename = 'upload.bin', userId = null, visibility = 'public', resourceType = null, viewOnce = false, conversationId = null }) {
   await ensureInit();
   const fileId = 'file_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex');
 
@@ -252,6 +277,8 @@ async function uploadToStorage({ data, mimeType = 'image/jpeg', filename = 'uplo
     userId: userId ? String(userId) : null,
     visibility,
     resourceType,
+    viewOnce: Boolean(viewOnce),
+    conversationId: conversationId ? String(conversationId) : null,
     createdAt: new Date().toISOString(),
     data: base64Data
   };
@@ -267,7 +294,7 @@ async function uploadToStorage({ data, mimeType = 'image/jpeg', filename = 'uplo
   }
 
   const downloadUrl = `/api/storage/files/${fileId}`;
-  return { fileId, url: downloadUrl, mimeType: detectedMime, size: byteLength };
+  return { fileId, url: downloadUrl, mimeType: detectedMime, size: byteLength, filename };
 }
 
 async function getStorageFile(fileId) {
@@ -304,6 +331,28 @@ async function deleteStorageFile(fileId) {
     deleteDoc(doc(firestoreDb, 'storage_files', fileId)).catch(err => {
       handleFirestoreError(err, OperationType.DELETE, `storage_files/${fileId}`);
     });
+  }
+}
+
+async function markStorageFileViewOnce(fileId, convId) {
+  if (!fileId) return;
+  const cached = cacheStore.getStorageFile(fileId);
+  if (cached) {
+    const updated = {
+      ...cached,
+      visibility: 'view_once',
+      viewOnce: true,
+      conversationId: convId ? String(convId) : cached.conversationId || null
+    };
+    cacheStore.setStorageFile(fileId, updated);
+  }
+  await ensureInit();
+  if (firestoreDb) {
+    updateDoc(doc(firestoreDb, 'storage_files', fileId), {
+      visibility: 'view_once',
+      viewOnce: true,
+      conversationId: convId ? String(convId) : null
+    }).catch(() => {});
   }
 }
 
@@ -707,11 +756,15 @@ async function getConversationsForUser(userId) {
   const dmUsersMap = await getUsersByIds(otherDmIds);
 
   for (const conv of list) {
-    conv.role = conv.members?.[userId]?.role || (conv.owner_id === userId ? 'owner' : 'member');
+    conv.role = conv.owner_id === userId ? 'owner' : (conv.members?.[userId]?.role || 'member');
     const memberMeta = conv.members?.[userId] || {};
     const isLastSenderMe = conv.last_sender_id && String(conv.last_sender_id) === String(userId);
+    conv.marked_unread = Boolean(memberMeta.marked_unread);
+    conv.last_read_at = memberMeta.last_read_at || null;
 
-    if (isLastSenderMe || !conv.last_message_at) {
+    if (memberMeta.marked_unread) {
+      conv.unread_count = Math.max(1, typeof memberMeta.unread_count === 'number' ? memberMeta.unread_count : 1);
+    } else if (isLastSenderMe || !conv.last_message_at) {
       conv.unread_count = 0;
     } else if (memberMeta.last_read_at && new Date(memberMeta.last_read_at).getTime() >= new Date(conv.last_message_at).getTime()) {
       conv.unread_count = 0;
@@ -730,6 +783,8 @@ async function getConversationsForUser(userId) {
       if (otherId) {
         const other = dmUsersMap.get(String(otherId));
         if (other) {
+          const hideLastSeen = other.privacy_settings?.lastSeen === false;
+          const hideOnline = other.privacy_settings?.online === false;
           conv.name = other.display_name;
           conv.avatar_color = other.avatar_color;
           conv.other_user = {
@@ -738,7 +793,10 @@ async function getConversationsForUser(userId) {
             display_name: other.display_name,
             avatar_color: other.avatar_color,
             avatar_url: other.avatar_url,
-            is_verified: other.is_verified
+            is_verified: other.is_verified,
+            last_seen: hideLastSeen ? null : (other.last_seen || null),
+            hide_last_seen: hideLastSeen,
+            hide_online: hideOnline
           };
           conv.blocked_by_me = (currentUser?.blocked_user_ids || []).includes(String(other.id));
           conv.blocked_me = (other.blocked_user_ids || []).includes(String(userId));
@@ -865,25 +923,118 @@ async function getConversationMembers(convId) {
 }
 
 // ---------------- MESSAGES ----------------
+const viewOnceMediaTokens = new Map(); // token -> { fileId, userId, convId, messageId, expiresAt, kind }
+const viewOnceInflight = new Set();
+
+function issueViewOnceMediaToken({ fileId, userId, convId, messageId, kind }) {
+  const token = crypto.randomBytes(24).toString('hex');
+  const ttlMs = (kind === 'video' || kind === 'audio' || kind === 'voice') ? 2 * 60 * 1000 : 45 * 1000;
+  viewOnceMediaTokens.set(token, {
+    fileId: String(fileId),
+    userId: String(userId),
+    convId: String(convId),
+    messageId: String(messageId),
+    kind: kind || 'file',
+    used: false,
+    expiresAt: Date.now() + ttlMs
+  });
+  return token;
+}
+
+function verifyViewOnceMediaToken(token, fileId, userId) {
+  if (!token) return { ok: false, status: 403, error: 'View Once access token required' };
+  const entry = viewOnceMediaTokens.get(String(token));
+  if (!entry) return { ok: false, status: 410, error: 'This View Once media has expired' };
+  if (Date.now() > entry.expiresAt) {
+    viewOnceMediaTokens.delete(String(token));
+    return { ok: false, status: 410, error: 'This View Once media has expired' };
+  }
+  if (String(entry.fileId) !== String(fileId)) {
+    return { ok: false, status: 403, error: 'Invalid View Once media token' };
+  }
+  if (userId && String(entry.userId) !== String(userId)) {
+    return { ok: false, status: 403, error: 'Not authorized for this View Once media' };
+  }
+  // Single fetch for images/files; range streaming allowed during short window for audio/video
+  const isStreamable = entry.kind === 'video' || entry.kind === 'audio' || entry.kind === 'voice';
+  if (!isStreamable && entry.used) {
+    return { ok: false, status: 410, error: 'This View Once media has already been viewed' };
+  }
+  entry.used = true;
+  return { ok: true, entry };
+}
+
+function extractStorageFileId(url) {
+  if (!url || typeof url !== 'string') return null;
+  if (!url.includes('/api/storage/files/')) return null;
+  return url.split('/api/storage/files/')[1]?.split('?')[0] || null;
+}
+
+function sanitizeMessageForViewer(msg, viewerUserId) {
+  if (!msg) return msg;
+  const copy = { ...msg };
+  if (!copy.view_once) {
+    if (!copy.media_data && copy.media_url) copy.media_data = copy.media_url;
+    return copy;
+  }
+
+  const uid = viewerUserId ? String(viewerUserId) : '';
+  const isSender = uid && String(copy.sender_id) === uid;
+  const consumedMap = copy.view_once_consumed_by || {};
+  const consumedCount = Object.keys(consumedMap).length;
+  const expiredByTime = Boolean(copy.view_once_expires_at && new Date(copy.view_once_expires_at).getTime() <= Date.now());
+  const consumedByMe = Boolean(uid && consumedMap[uid]);
+  const consumed = isSender ? (consumedCount > 0 || Boolean(copy.view_once_expired_global)) : (consumedByMe || Boolean(copy.view_once_expired_global) || expiredByTime);
+
+  copy.view_once_kind = copy.media_type || (copy.code_snippet ? 'code' : 'text');
+  copy.view_once_consumed = consumed;
+  copy.view_once_consumed_count = consumedCount;
+  copy.view_once_expired = Boolean(copy.view_once_expired_global || expiredByTime);
+  // Never expose unconsumed or consumed secret View Once payloads in list/sync responses
+  copy.content = null;
+  copy.media_url = null;
+  copy.media_data = null;
+  copy.code_snippet = null;
+  return copy;
+}
+
 async function createMessage(convId, msgData) {
   const id = (msgData.id && !String(msgData.id).startsWith('temp_'))
     ? String(msgData.id)
     : ('m_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex'));
   const now = new Date().toISOString();
+  const isViewOnce = Boolean(msgData.viewOnce ?? msgData.view_once);
+  const codeSnippet = msgData.codeSnippet || msgData.code_snippet || null;
+  const normalizedCode = codeSnippet && typeof codeSnippet === 'object' && codeSnippet.code
+    ? {
+        language: String(codeSnippet.language || 'javascript').slice(0, 32),
+        code: String(codeSnippet.code).slice(0, 30000),
+        filename: codeSnippet.filename ? String(codeSnippet.filename).slice(0, 120) : null
+      }
+    : null;
+
   const message = {
     id,
     conversation_id: String(convId),
     sender_id: String(msgData.senderId || msgData.sender_id),
     content: msgData.content || null,
-    media_type: msgData.mediaType || msgData.media_type || null,
+    media_type: msgData.mediaType || msgData.media_type || (normalizedCode ? 'code' : null),
     media_url: msgData.mediaUrl || msgData.media_url || null,
     media_data: msgData.mediaData || msgData.media_data || null,
     media_mime: msgData.mediaMime || msgData.media_mime || null,
     media_duration: msgData.mediaDuration || msgData.media_duration || null,
+    file_name: msgData.fileName || msgData.file_name || null,
+    file_size: msgData.fileSize || msgData.file_size || null,
+    code_snippet: normalizedCode,
     waveform: Array.isArray(msgData.waveform) ? msgData.waveform.slice(0, 40) : null,
     reply_to_id: msgData.replyToId || msgData.reply_to_id || null,
     status_reply: msgData.statusReply || msgData.status_reply || null,
     forwarded_from_id: msgData.forwardedFromId || msgData.forwarded_from_id || null,
+    forwarded_from_meta: msgData.forwardedFromMeta || msgData.forwarded_from_meta || null,
+    view_once: isViewOnce,
+    view_once_consumed_by: {},
+    view_once_expired_global: false,
+    view_once_expires_at: isViewOnce ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString() : null,
     deleted_for_everyone: false,
     deleted_at: null,
     edited_at: null,
@@ -898,12 +1049,23 @@ async function createMessage(convId, msgData) {
 
   cacheStore.addMessage(convId, message);
 
+  if (isViewOnce && message.media_url) {
+    const voFileId = extractStorageFileId(message.media_url);
+    if (voFileId) {
+      markStorageFileViewOnce(voFileId, convId).catch(() => {});
+    }
+  }
+
   let preview = message.content;
-  if (!preview) {
+  if (message.view_once) {
+    preview = '👁️ View once message';
+  } else if (!preview) {
     if (message.media_type === 'sticker') preview = 'Sticker';
     else if (message.media_type === 'image') preview = '📷 Photo';
     else if (message.media_type === 'voice' || message.media_type === 'audio') preview = 'Voice note';
     else if (message.media_type === 'video') preview = '🎥 Video';
+    else if (message.media_type === 'code') preview = `💻 ${normalizedCode?.language || 'Code'} snippet`;
+    else if (message.media_type === 'zip' || message.media_type === 'file') preview = `📎 ${message.file_name || 'File'}`;
     else preview = 'Attachment';
   }
 
@@ -915,7 +1077,7 @@ async function createMessage(convId, msgData) {
     for (const mid of memberIds) {
       const current = members[mid] || {};
       if (String(mid) === String(message.sender_id)) {
-        members[mid] = { ...current, last_read_at: now, unread_count: 0 };
+        members[mid] = { ...current, last_read_at: now, unread_count: 0, marked_unread: false };
       } else {
         members[mid] = { ...current, unread_count: (current.unread_count || 0) + 1 };
       }
@@ -946,6 +1108,140 @@ async function createMessage(convId, msgData) {
 
   return message;
 }
+
+async function consumeViewOnceMessage(convId, messageId, userId) {
+  const uid = String(userId);
+  const lockKey = `${messageId}:${uid}`;
+  if (viewOnceInflight.has(lockKey)) {
+    throw createHttpError('View Once request already in progress', 409);
+  }
+  viewOnceInflight.add(lockKey);
+
+  try {
+    const conv = await getConversationById(convId);
+    if (!conv || !(conv.member_ids || []).map(String).includes(uid)) {
+      throw createHttpError('Not a member of this conversation', 403);
+    }
+
+    const msg = await getMessageById(convId, messageId);
+    if (!msg || String(msg.conversation_id) !== String(convId)) {
+      throw createHttpError('Message not found', 404);
+    }
+    if (!msg.view_once) {
+      throw createHttpError('This is not a View Once message', 400);
+    }
+    if (msg.deleted_for_everyone) {
+      throw createHttpError('This message has been deleted', 410);
+    }
+    if (String(msg.sender_id) === uid) {
+      throw createHttpError('The sender cannot open their own View Once message', 403);
+    }
+    if (msg.view_once_expired_global || (msg.view_once_expires_at && new Date(msg.view_once_expires_at).getTime() <= Date.now())) {
+      throw createHttpError('This message has expired', 410);
+    }
+    const existingMap = msg.view_once_consumed_by || {};
+    if (existingMap[uid]) {
+      throw createHttpError('This message has expired', 410);
+    }
+
+    const now = new Date().toISOString();
+    const nextConsumedBy = { ...existingMap, [uid]: now };
+    const kind = msg.media_type || (msg.code_snippet ? 'code' : 'text');
+
+    let viewOnceUrl = null;
+    const rawMediaUrl = msg.media_url || msg.media_data || null;
+    const fileId = extractStorageFileId(rawMediaUrl);
+    if (fileId) {
+      const token = issueViewOnceMediaToken({
+        fileId,
+        userId: uid,
+        convId,
+        messageId: msg.id,
+        kind
+      });
+      viewOnceUrl = `/api/storage/files/${fileId}?vot=${encodeURIComponent(token)}`;
+    } else if (rawMediaUrl) {
+      viewOnceUrl = rawMediaUrl;
+    }
+
+    const revealed = {
+      id: msg.id,
+      conversation_id: String(convId),
+      sender_id: msg.sender_id,
+      content: msg.content || null,
+      media_type: msg.media_type || null,
+      media_mime: msg.media_mime || null,
+      media_duration: msg.media_duration || null,
+      waveform: msg.waveform || null,
+      code_snippet: msg.code_snippet || null,
+      file_name: msg.file_name || null,
+      file_size: msg.file_size || null,
+      view_once_kind: kind,
+      view_once_url: viewOnceUrl,
+      consumed_at: now
+    };
+
+    const nonSenderMembers = (conv.member_ids || []).map(String).filter((mid) => mid !== String(msg.sender_id));
+    const allConsumed = nonSenderMembers.length === 0 || nonSenderMembers.every((mid) => Boolean(nextConsumedBy[mid]));
+
+    const updates = {
+      view_once_consumed_by: nextConsumedBy,
+      read_at: msg.read_at || now
+    };
+
+    if (allConsumed) {
+      updates.view_once_expired_global = true;
+      updates.content = null;
+      updates.code_snippet = null;
+      updates.media_url = null;
+      updates.media_data = null;
+      if (fileId) {
+        const deleteDelayMs = (kind === 'video' || kind === 'audio' || kind === 'voice') ? 125 * 1000 : 48 * 1000;
+        setTimeout(() => {
+          deleteStorageFile(fileId).catch(() => {});
+        }, deleteDelayMs);
+      }
+    }
+
+    await updateMessage(convId, msg.id, updates);
+
+    return {
+      revealed,
+      allConsumed,
+      consumedBy: nextConsumedBy,
+      consumedAt: now
+    };
+  } finally {
+    viewOnceInflight.delete(lockKey);
+  }
+}
+
+async function cleanupExpiredViewOnceMedia() {
+  const nowMs = Date.now();
+  const allConvs = cacheStore.getAllConversations();
+  for (const conv of allConvs) {
+    const msgs = cacheStore.getMessages(conv.id);
+    for (const m of msgs) {
+      if (!m.view_once) continue;
+      const expired = m.view_once_expires_at && new Date(m.view_once_expires_at).getTime() <= nowMs;
+      if (expired && !m.view_once_expired_global) {
+        const fid = extractStorageFileId(m.media_url || m.media_data);
+        if (fid) deleteStorageFile(fid).catch(() => {});
+        await updateMessage(conv.id, m.id, {
+          view_once_expired_global: true,
+          content: null,
+          code_snippet: null,
+          media_url: null,
+          media_data: null
+        });
+      }
+    }
+  }
+}
+
+setInterval(() => {
+  cleanupExpiredViewOnceMedia().catch(() => {});
+}, 5 * 60 * 1000);
 
 async function getMessages(convId, { limitCount = 50, beforeTime = null, userId = null } = {}) {
   await ensureInit();
@@ -995,19 +1291,19 @@ async function getMessages(convId, { limitCount = 50, beforeTime = null, userId 
   const senderIds = msgs.map(m => m.sender_id).filter(Boolean);
   const sendersMap = await getUsersByIds(senderIds);
 
+  const sanitized = [];
   for (const m of msgs) {
     const sender = sendersMap.get(String(m.sender_id));
-    m.display_name = sender?.display_name || 'Unknown';
-    m.avatar_color = sender?.avatar_color || '#0A84FF';
-    m.avatar_url = sender?.avatar_url || null;
-    m.is_verified = sender?.is_verified || false;
-    m.saved_by_me = userId ? (m.saved_by || []).includes(String(userId)) : false;
-    if (!m.media_data && m.media_url) {
-      m.media_data = m.media_url;
-    }
+    const enriched = sanitizeMessageForViewer(m, userId);
+    enriched.display_name = sender?.display_name || 'Unknown';
+    enriched.avatar_color = sender?.avatar_color || '#0A84FF';
+    enriched.avatar_url = sender?.avatar_url || null;
+    enriched.is_verified = sender?.is_verified || false;
+    enriched.saved_by_me = userId ? (m.saved_by || []).includes(String(userId)) : false;
+    sanitized.push(enriched);
   }
 
-  return msgs.reverse();
+  return sanitized.reverse();
 }
 
 async function getMessageById(convId, messageId) {
@@ -1061,7 +1357,8 @@ async function markConversationRead(convId, readerUserId) {
     members[readerUserId] = {
       ...(members[readerUserId] || {}),
       last_read_at: readAt,
-      unread_count: 0
+      unread_count: 0,
+      marked_unread: false
     };
     cacheStore.updateConversation(convId, { members });
   }
@@ -1079,7 +1376,8 @@ async function markConversationRead(convId, readerUserId) {
   if (firestoreDb) {
     updateDoc(doc(firestoreDb, 'conversations', String(convId)), {
       [`members.${readerUserId}.last_read_at`]: readAt,
-      [`members.${readerUserId}.unread_count`]: 0
+      [`members.${readerUserId}.unread_count`]: 0,
+      [`members.${readerUserId}.marked_unread`]: false
     }).catch(err => {
       handleFirestoreError(err, OperationType.UPDATE, `conversations/${convId}`);
     });
@@ -1088,17 +1386,132 @@ async function markConversationRead(convId, readerUserId) {
   return { messageIds, readAt };
 }
 
+async function markConversationUnread(convId, userId) {
+  const conv = await getConversationById(convId);
+  if (!conv) return null;
+  const members = { ...(conv.members || {}) };
+  const current = members[userId] || {};
+  const nextCount = Math.max(1, Number(current.unread_count || 0));
+  members[userId] = {
+    ...current,
+    unread_count: nextCount,
+    marked_unread: true
+  };
+  cacheStore.updateConversation(convId, { members });
+  await ensureInit();
+  if (firestoreDb) {
+    updateDoc(doc(firestoreDb, 'conversations', String(convId)), {
+      [`members.${userId}.unread_count`]: nextCount,
+      [`members.${userId}.marked_unread`]: true
+    }).catch(err => {
+      handleFirestoreError(err, OperationType.UPDATE, `conversations/${convId}`);
+    });
+  }
+  return { unreadCount: nextCount, markedUnread: true };
+}
+
+function messageMatchesFilter(m, filter = 'all') {
+  if (!filter || filter === 'all') return true;
+  if (m.view_once) return false;
+  if (filter === 'media') return ['image', 'video'].includes(m.media_type);
+  if (filter === 'files') return ['file', 'zip'].includes(m.media_type) || Boolean(m.file_name);
+  if (filter === 'voice') return ['voice', 'audio'].includes(m.media_type);
+  if (filter === 'code') return m.media_type === 'code' || Boolean(m.code_snippet);
+  if (filter === 'links') return /https?:\/\/[^\s]+/i.test(String(m.content || ''));
+  return true;
+}
+
+function messageMatchesQuery(m, term) {
+  if (!term) return true;
+  if (m.view_once) return false;
+  const t = term.toLowerCase();
+  if (m.content && m.content.toLowerCase().includes(t)) return true;
+  if (m.file_name && m.file_name.toLowerCase().includes(t)) return true;
+  if (m.code_snippet) {
+    if (String(m.code_snippet.language || '').toLowerCase().includes(t)) return true;
+    if (String(m.code_snippet.filename || '').toLowerCase().includes(t)) return true;
+    if (String(m.code_snippet.code || '').toLowerCase().includes(t)) return true;
+  }
+  return false;
+}
+
+async function searchMessagesFiltered({ userId, conversationId = null, q = '', filter = 'all', limitCount = 60 }) {
+  const uid = String(userId);
+  const term = String(q || '').trim().toLowerCase();
+  const allowedFilters = new Set(['all', 'media', 'files', 'links', 'voice', 'code']);
+  const activeFilter = allowedFilters.has(filter) ? filter : 'all';
+
+  let convs = [];
+  if (conversationId) {
+    const c = await getConversationById(conversationId);
+    if (c && (c.member_ids || []).map(String).includes(uid)) {
+      convs = [c];
+    }
+  } else {
+    convs = cacheStore.getAllConversations().filter((c) => (c.member_ids || []).map(String).includes(uid));
+  }
+
+  const hits = [];
+  const neededUserIds = new Set();
+
+  for (const conv of convs) {
+    const msgs = cacheStore.getMessages(conv.id);
+    for (const m of msgs) {
+      if (m.deleted_for_everyone) continue;
+      if ((m.hidden_by || []).map(String).includes(uid)) continue;
+      if (m.view_once) continue;
+      if (!messageMatchesFilter(m, activeFilter)) continue;
+      if (!messageMatchesQuery(m, term)) continue;
+      if (m.sender_id) neededUserIds.add(String(m.sender_id));
+      if (conv.type === 'dm') {
+        const otherId = (conv.member_ids || []).find((mid) => String(mid) !== uid);
+        if (otherId) neededUserIds.add(String(otherId));
+      }
+      hits.push({ msg: m, conv });
+    }
+  }
+
+  const usersMap = await getUsersByIds(Array.from(neededUserIds));
+  const formatted = hits.map(({ msg, conv }) => {
+    const sender = usersMap.get(String(msg.sender_id));
+    let convName = conv.name || 'Chat';
+    if (conv.type === 'dm') {
+      const otherId = (conv.member_ids || []).find((mid) => String(mid) !== uid);
+      const other = otherId ? usersMap.get(String(otherId)) : null;
+      convName = other?.display_name || conv.name || 'Direct Message';
+    }
+    return {
+      id: msg.id,
+      conversation_id: conv.id,
+      conversation_name: convName,
+      conversation_type: conv.type,
+      content: msg.content || (msg.code_snippet ? `${msg.code_snippet.language} snippet` : (msg.file_name || msg.media_type || '')),
+      media_type: msg.media_type,
+      media_url: msg.media_url,
+      file_name: msg.file_name,
+      file_size: msg.file_size,
+      code_snippet: msg.code_snippet ? { language: msg.code_snippet.language, filename: msg.code_snippet.filename, code: msg.code_snippet.code.slice(0, 140) } : null,
+      created_at: msg.created_at,
+      sender_id: msg.sender_id,
+      display_name: sender?.display_name || 'User'
+    };
+  });
+
+  formatted.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  return formatted.slice(0, limitCount);
+}
+
 async function searchMessages(convId, queryText) {
   const msgs = cacheStore.getMessages(convId);
-  const term = queryText.toLowerCase();
+  const term = String(queryText || '').toLowerCase();
   const results = [];
   for (const m of msgs) {
-    if (!m.deleted_for_everyone && m.content && m.content.toLowerCase().includes(term)) {
+    if (!m.deleted_for_everyone && !m.view_once && messageMatchesQuery(m, term)) {
       const sender = await getUserById(m.sender_id);
       results.push({
         id: m.id,
         conversation_id: m.conversation_id,
-        content: m.content,
+        content: m.content || m.file_name || (m.code_snippet ? m.code_snippet.language : ''),
         created_at: m.created_at,
         sender_id: m.sender_id,
         display_name: sender?.display_name || 'User',
@@ -2825,6 +3238,252 @@ async function deleteMessageRequest(requestId, actorUserId) {
   return mrObj;
 }
 
+// ---------------- SUPPORT, HELP & REPORTING SYSTEM ----------------
+async function createSupportTicket({
+  type = 'contact_support',
+  typeLabel = 'Contact Support',
+  category = 'General Enquiry',
+  subject = '',
+  description = '',
+  contactEmail = null,
+  submitterUser = null,
+  reportedUser = null,
+  reportedMessage = null,
+  evidence = [],
+  priority = 'normal'
+}) {
+  const now = new Date().toISOString();
+  const id = 'sup_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex');
+  const ticket = {
+    id,
+    type: String(type || 'contact_support'),
+    type_label: String(typeLabel || 'Contact Support'),
+    category: String(category || 'General Enquiry').slice(0, 80),
+    subject: String(subject || `${typeLabel}: ${category}`).slice(0, 140),
+    description: String(description || '').trim().slice(0, 4000),
+    contact_email: contactEmail ? String(contactEmail).trim().slice(0, 160) : (submitterUser?.email || null),
+    submitter_user_id: submitterUser?.id ? String(submitterUser.id) : null,
+    submitter_nova_id: submitterUser?.nova_id || null,
+    submitter_display_name: submitterUser?.display_name || null,
+    reported_user_id: reportedUser?.id ? String(reportedUser.id) : null,
+    reported_nova_id: reportedUser?.nova_id || null,
+    reported_username: reportedUser?.display_name || null,
+    reported_message_id: reportedMessage?.id ? String(reportedMessage.id) : null,
+    reported_conversation_id: reportedMessage?.conversation_id ? String(reportedMessage.conversation_id) : null,
+    reported_message_excerpt: reportedMessage?.excerpt ? String(reportedMessage.excerpt).slice(0, 400) : null,
+    evidence: Array.isArray(evidence) ? evidence.slice(0, 5) : [],
+    priority: ['low', 'normal', 'high', 'urgent'].includes(priority) ? priority : 'normal',
+    status: 'open',
+    admin_notes: '',
+    assigned_admin_id: null,
+    email_recipient: 'mrdarkhexsupport@gmail.com',
+    email_delivery_status: 'pending',
+    email_sent_at: null,
+    created_at: now,
+    updated_at: now
+  };
+
+  cacheStore.setSupportTicket(ticket);
+  await ensureInit();
+  if (firestoreDb) {
+    setDoc(doc(firestoreDb, 'support_tickets', id), ticket).catch((err) => {
+      handleFirestoreError(err, OperationType.WRITE, `support_tickets/${id}`);
+    });
+  }
+  return ticket;
+}
+
+async function updateSupportTicket(id, updates) {
+  const existing = cacheStore.getSupportTicketById(id);
+  if (!existing) return null;
+  const updated = {
+    ...existing,
+    ...updates,
+    updated_at: new Date().toISOString()
+  };
+  cacheStore.setSupportTicket(updated);
+  await ensureInit();
+  if (firestoreDb) {
+    setDoc(doc(firestoreDb, 'support_tickets', String(id)), updated, { merge: true }).catch((err) => {
+      handleFirestoreError(err, OperationType.UPDATE, `support_tickets/${id}`);
+    });
+  }
+  return updated;
+}
+
+async function getSupportTicketsForUser(userId) {
+  const uid = String(userId);
+  return cacheStore.getAllSupportTickets()
+    .filter((t) => String(t.submitter_user_id) === uid)
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+}
+
+async function getAllSupportTickets({ status = 'all', type = 'all' } = {}) {
+  let list = cacheStore.getAllSupportTickets();
+  if (status && status !== 'all') {
+    list = list.filter((t) => t.status === status);
+  }
+  if (type && type !== 'all') {
+    list = list.filter((t) => t.type === type);
+  }
+  list.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  return list;
+}
+
+// ---------------- CHAT FOLDERS ----------------
+const DEFAULT_CHAT_FOLDERS = [
+  { id: 'all', name: 'All', kind: 'system', order: 0, conversationIds: [] },
+  { id: 'personal', name: 'Personal', kind: 'system', order: 1, conversationIds: [] },
+  { id: 'groups', name: 'Groups', kind: 'system', order: 2, conversationIds: [] },
+  { id: 'unread', name: 'Unread', kind: 'system', order: 3, conversationIds: [] },
+  { id: 'work', name: 'Work', kind: 'custom', order: 4, conversationIds: [] }
+];
+
+async function getChatFoldersForUser(userId) {
+  const uid = String(userId);
+  let folders = cacheStore.getChatFolders(uid);
+  if (!folders) {
+    await ensureInit();
+    if (firestoreDb) {
+      try {
+        const snap = await getDoc(doc(firestoreDb, 'chat_folders', uid));
+        if (snap.exists() && Array.isArray(snap.data()?.folders)) {
+          folders = snap.data().folders;
+          cacheStore.setChatFolders(uid, folders);
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.GET, `chat_folders/${uid}`);
+      }
+    }
+  }
+  if (!folders || !folders.length) {
+    folders = DEFAULT_CHAT_FOLDERS.map((f) => ({ ...f, conversationIds: [...f.conversationIds] }));
+    cacheStore.setChatFolders(uid, folders);
+  }
+  folders.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  return folders;
+}
+
+async function saveChatFoldersForUser(userId, folders) {
+  const uid = String(userId);
+  const normalized = (Array.isArray(folders) ? folders : []).map((f, idx) => ({
+    id: String(f.id || ('fld_' + Date.now() + '_' + idx)),
+    name: String(f.name || 'Folder').trim().slice(0, 32),
+    kind: f.kind === 'system' ? 'system' : 'custom',
+    order: idx,
+    conversationIds: Array.isArray(f.conversationIds) ? Array.from(new Set(f.conversationIds.map(String))) : []
+  }));
+  cacheStore.setChatFolders(uid, normalized);
+  await ensureInit();
+  if (firestoreDb) {
+    setDoc(doc(firestoreDb, 'chat_folders', uid), { user_id: uid, folders: normalized, updated_at: new Date().toISOString() }).catch((err) => {
+      handleFirestoreError(err, OperationType.WRITE, `chat_folders/${uid}`);
+    });
+  }
+  return normalized;
+}
+
+// ---------------- MESSAGE REMINDERS ----------------
+async function createMessageReminder({ userId, conversationId, remindAt, note = '' }) {
+  const uid = String(userId);
+  const conv = await getConversationById(conversationId);
+  if (!conv || !(conv.member_ids || []).map(String).includes(uid)) {
+    throw createHttpError('Conversation not found or access denied', 403);
+  }
+  const remindMs = new Date(remindAt).getTime();
+  if (!Number.isFinite(remindMs) || remindMs <= Date.now() - 5000) {
+    throw createHttpError('Reminder time must be in the future', 400);
+  }
+
+  let convName = conv.name || 'Conversation';
+  if (conv.type === 'dm') {
+    const otherId = (conv.member_ids || []).find((m) => String(m) !== uid);
+    const other = otherId ? await getUserById(otherId) : null;
+    convName = other?.display_name || convName;
+  }
+
+  const now = new Date().toISOString();
+  const reminder = {
+    id: 'rem_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex'),
+    user_id: uid,
+    conversation_id: String(conversationId),
+    conversation_name: convName,
+    remind_at: new Date(remindMs).toISOString(),
+    note: String(note || '').trim().slice(0, 160),
+    triggered_at: null,
+    created_at: now
+  };
+  cacheStore.setMessageReminder(reminder);
+  await ensureInit();
+  if (firestoreDb) {
+    setDoc(doc(firestoreDb, 'message_reminders', reminder.id), reminder).catch((err) => {
+      handleFirestoreError(err, OperationType.WRITE, `message_reminders/${reminder.id}`);
+    });
+  }
+  return reminder;
+}
+
+async function getRemindersForUser(userId) {
+  const uid = String(userId);
+  return cacheStore.getAllMessageReminders()
+    .filter((r) => String(r.user_id) === uid && !r.triggered_at)
+    .sort((a, b) => new Date(a.remind_at).getTime() - new Date(b.remind_at).getTime());
+}
+
+async function deleteMessageReminder(id, userId) {
+  const rem = cacheStore.getMessageReminderById(id);
+  if (!rem) throw createHttpError('Reminder not found', 404);
+  if (String(rem.user_id) !== String(userId)) throw createHttpError('Not authorized', 403);
+  cacheStore.deleteMessageReminder(id);
+  await ensureInit();
+  if (firestoreDb) {
+    deleteDoc(doc(firestoreDb, 'message_reminders', String(id))).catch((err) => {
+      handleFirestoreError(err, OperationType.DELETE, `message_reminders/${id}`);
+    });
+  }
+  return true;
+}
+
+async function processDueReminders(io) {
+  const nowMs = Date.now();
+  const all = cacheStore.getAllMessageReminders();
+  for (const rem of all) {
+    if (rem.triggered_at) continue;
+    const dueMs = new Date(rem.remind_at).getTime();
+    if (!Number.isFinite(dueMs) || dueMs > nowMs) continue;
+
+    const triggeredAt = new Date().toISOString();
+    cacheStore.setMessageReminder({ ...rem, triggered_at: triggeredAt });
+    if (firestoreDb) {
+      updateDoc(doc(firestoreDb, 'message_reminders', String(rem.id)), { triggered_at: triggeredAt }).catch(() => {});
+    }
+
+    const notif = await createNotification({
+      userId: rem.user_id,
+      actorId: null,
+      type: 'reminder',
+      payload: {
+        reminderId: rem.id,
+        conversationId: rem.conversation_id,
+        conversationName: rem.conversation_name,
+        note: rem.note || '',
+        text: `Reminder: reply to ${rem.conversation_name}${rem.note ? ` — ${rem.note}` : ''}`
+      }
+    });
+
+    if (io) {
+      io.to(`user:${rem.user_id}`).emit('notification:new', {
+        ...notif,
+        actor_name: rem.conversation_name || 'Reminder'
+      });
+      io.to(`user:${rem.user_id}`).emit('reminder:due', {
+        reminder: rem,
+        notification: notif
+      });
+    }
+  }
+}
+
 module.exports = {
   ensureInit,
   handleFirestoreError,
@@ -2881,13 +3540,31 @@ module.exports = {
   addConversationMember,
   removeConversationMember,
   getConversationMembers,
-  // Messages
+  // Messages & View Once
   createMessage,
   getMessages,
   getMessageById,
   updateMessage,
   markConversationRead,
+  markConversationUnread,
   searchMessages,
+  searchMessagesFiltered,
+  sanitizeMessageForViewer,
+  consumeViewOnceMessage,
+  verifyViewOnceMediaToken,
+  cleanupExpiredViewOnceMedia,
+  // Support System
+  createSupportTicket,
+  updateSupportTicket,
+  getSupportTicketsForUser,
+  getAllSupportTickets,
+  // Chat Folders & Reminders
+  getChatFoldersForUser,
+  saveChatFoldersForUser,
+  createMessageReminder,
+  getRemindersForUser,
+  deleteMessageReminder,
+  processDueReminders,
   // Statuses
   createStatus,
   getActiveStatuses,

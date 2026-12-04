@@ -125,7 +125,12 @@ export const api = {
   // conversations
   conversations: () => request('/conversations'),
   createDm: (novaId) => request('/conversations/dm', { method: 'POST', body: { novaId } }),
-  createGroup: (name, memberNovaIds) => request('/conversations/group', { method: 'POST', body: { name, memberNovaIds } }),
+  createGroup: (nameOrPayload, memberNovaIds) => {
+    const body = typeof nameOrPayload === 'object' && nameOrPayload !== null
+      ? nameOrPayload
+      : { name: nameOrPayload, memberNovaIds };
+    return request('/conversations/group', { method: 'POST', body });
+  },
   createChannel: (name) => request('/conversations/channel', { method: 'POST', body: { name } }),
   createCommunity: (name, description) => request('/conversations/community', { method: 'POST', body: { name, description } }),
   exportConversation: (id) => `${apiOrigin()}/api/conversations/${encodeURIComponent(id)}/export`,
@@ -142,8 +147,12 @@ export const api = {
   deleteConversation: (id) => request(`/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   messages: (id, before) => request(`/conversations/${encodeURIComponent(id)}/messages${before ? `?before=${encodeURIComponent(before)}` : ''}`),
   sendMessage: (id, payload) => request(`/conversations/${encodeURIComponent(id)}/messages`, { method: 'POST', body: payload }),
+  consumeViewOnce: (id, messageId) => request(`/conversations/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}/consume-view-once`, { method: 'POST', body: {} }),
+  forwardMessage: (id, messageId, targetConversationIds) => request(`/conversations/${encodeURIComponent(id)}/forward`, { method: 'POST', body: { messageId, targetConversationIds } }),
   markConversationRead: (id) => request(`/conversations/${encodeURIComponent(id)}/read`, { method: 'POST', body: {} }),
-  searchMessages: (id, q) => request(`/conversations/${encodeURIComponent(id)}/search?q=${encodeURIComponent(q)}`),
+  markConversationUnread: (id) => request(`/conversations/${encodeURIComponent(id)}/unread`, { method: 'POST', body: {} }),
+  searchGlobal: (q, filter = 'all') => request(`/conversations/search?q=${encodeURIComponent(q || '')}&filter=${encodeURIComponent(filter || 'all')}`),
+  searchMessages: (id, q, filter = 'all') => request(`/conversations/${encodeURIComponent(id)}/search?q=${encodeURIComponent(q || '')}&filter=${encodeURIComponent(filter || 'all')}`),
   editMessage: (id, messageId, content) => request(`/conversations/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}`, { method: 'PATCH', body: { content } }),
   deleteMessage: (id, messageId, scope) => request(`/conversations/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}`, { method: 'DELETE', body: { scope } }),
   react: (id, messageId, reaction) => request(`/conversations/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}/reactions`, { method: 'POST', body: { reaction } }),
@@ -236,6 +245,24 @@ export const api = {
   joinCall: (id) => request(`/calls/${encodeURIComponent(id)}/join`, { method: 'POST' }),
   leaveCall: (id) => request(`/calls/${encodeURIComponent(id)}/leave`, { method: 'POST' }),
 
+  // folders
+  folders: () => request('/folders'),
+  createFolder: (name, conversationIds = []) => request('/folders', { method: 'POST', body: { name, conversationIds } }),
+  updateFolder: (id, patch) => request(`/folders/${encodeURIComponent(id)}`, { method: 'PUT', body: patch }),
+  deleteFolder: (id) => request(`/folders/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  reorderFolders: (order) => request('/folders/reorder', { method: 'PATCH', body: { order } }),
+
+  // reminders
+  reminders: () => request('/reminders'),
+  createReminder: (conversationId, remindAt, note = '', messageId = null) => request('/reminders', { method: 'POST', body: { conversationId, remindAt, note, messageId } }),
+  deleteReminder: (id) => request(`/reminders/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // support & reporting
+  submitSupport: (payload) => request('/support', { method: 'POST', body: payload, auth: Boolean(state.token), timeout: 20000 }),
+  mySupportTickets: () => request('/support/mine'),
+  adminSupportTickets: (status = 'all', search = '') => request(`/support/admin?status=${encodeURIComponent(status)}&search=${encodeURIComponent(search)}`),
+  adminUpdateSupportTicket: (id, patch) => request(`/support/admin/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch }),
+
   // storage
-  upload: (data, mimeType, filename) => request('/storage/upload', { method: 'POST', body: { data, mimeType, filename } })
+  upload: (data, mimeType, filename, extra = {}) => request('/storage/upload', { method: 'POST', body: { data, mimeType, filename, ...extra }, timeout: 45000 })
 };

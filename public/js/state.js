@@ -35,6 +35,10 @@ export const state = {
   typing: {},            // conversationId -> { userId -> expiresAt }
   settings: { privacySettings: {}, blockedUserIds: [] },
   filter: 'all',
+  folders: [],
+  activeFolderId: 'all',
+  reminders: [],
+  viewOnceComposer: false,
   readAt: readJson(READ_KEY, {}),   // conversationId -> ISO timestamp
   unread: readJson(UNREAD_KEY, {}), // conversationId -> count
   searchOpen: false,
@@ -86,6 +90,10 @@ export function clearSession() {
   state.messageRequests = { incoming: [], sent: [], unreadCount: 0 };
   state.presence = {};
   state.typing = {};
+  state.folders = [];
+  state.activeFolderId = 'all';
+  state.reminders = [];
+  state.viewOnceComposer = false;
   state.readAt = {};
   state.unread = {};
   writeJson(READ_KEY, {});
@@ -129,7 +137,8 @@ export function bumpUnread(conversationId) {
 
 export function isUnread(conv) {
   if (!conv) return false;
-  // If the user sent the last message, the conversation cannot be unread for them.
+  if (conv.marked_unread) return true;
+  // If the user sent the last message, the conversation cannot be unread for them unless manually marked unread.
   if (conv.last_sender_id && state.me?.id && String(conv.last_sender_id) === String(state.me.id)) {
     return false;
   }
@@ -144,6 +153,11 @@ export function totalUnreadCount() {
   let total = 0;
   for (const conv of state.conversations || []) {
     if (conv.archived || conv.type === 'channel') continue;
+    if (conv.marked_unread) {
+      const c = Math.max(1, Number((typeof state.unread[conv.id] === 'number') ? state.unread[conv.id] : (conv.unread_count || 1)));
+      total += c;
+      continue;
+    }
     if (conv.last_sender_id && state.me?.id && String(conv.last_sender_id) === String(state.me.id)) {
       continue;
     }

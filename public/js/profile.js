@@ -6,6 +6,7 @@ import {
 } from './ui.js';
 import { openSettingsSheet } from './settings.js';
 import { postHtml, wirePostCards } from './posts.js';
+import { openReportUserSheet } from './support.js';
 
 export function initProfile() {
   on('me:updated', () => renderProfile(true));
@@ -359,6 +360,10 @@ export function openEditProfileSheet() {
         <input class="input" id="edit-name" maxlength="60" value="${escapeHtml(me.displayName || '')}" placeholder="What should people call you?" required autocomplete="off">
       </label>
       <label class="field">
+        <span class="field-label">Email (optional — used for support replies)</span>
+        <input class="input" type="email" id="edit-email" maxlength="120" value="${escapeHtml(me.email || '')}" placeholder="you@example.com" autocomplete="email">
+      </label>
+      <label class="field">
         <span class="field-label">About / Bio</span>
         <textarea class="textarea" id="edit-bio" maxlength="160" rows="3" placeholder="Tell people about yourself">${escapeHtml(me.bio || '')}</textarea>
       </label>
@@ -401,6 +406,7 @@ export function openEditProfileSheet() {
       sheet.querySelector('#edit-save')?.addEventListener('click', async (e) => {
         const btn = e.currentTarget;
         const name = sheet.querySelector('#edit-name').value.trim();
+        const email = sheet.querySelector('#edit-email')?.value.trim() ?? '';
         const bio = sheet.querySelector('#edit-bio').value;
         const errBox = sheet.querySelector('#edit-error');
         const fail = (m) => {
@@ -411,7 +417,7 @@ export function openEditProfileSheet() {
 
         if (!name) return fail('Display name cannot be empty');
 
-        const payload = { displayName: name, bio };
+        const payload = { displayName: name, bio, email };
         if (avatarData) {
           payload.avatarData = avatarData;
           payload.avatarMime = avatarMime;
@@ -525,11 +531,14 @@ export async function openUserProfileSheet(userOrId) {
             ${msgBtnHtml}
           </div>
           <div class="row" style="justify-content:center;gap:8px;width:100%">
-            <button type="button" class="btn ${isFollowing ? 'btn-ghost' : 'btn-ghost'} grow" id="sheet-follow-btn">
+            <button type="button" class="btn btn-ghost grow" id="sheet-follow-btn">
               ${isFollowing ? 'Following Updates' : `${icon('user-plus')} Follow Updates`}
             </button>
           </div>
-          <div style="width:100%;margin-top:4px">${blockBtnHtml}</div>
+          <div class="row" style="width:100%;margin-top:4px;gap:8px">
+            <div class="grow">${blockBtnHtml}</div>
+            <button type="button" class="btn btn-ghost" id="sheet-report-user-btn">${icon('flag')} Report</button>
+          </div>
         `;
 
         container.querySelector('#sheet-user-id')?.addEventListener('click', () => {
@@ -703,6 +712,11 @@ export async function openUserProfileSheet(userOrId) {
           } catch (err) {
             toast(err.message || 'Could not unblock user');
           }
+        });
+
+        container.querySelector('#sheet-report-user-btn')?.addEventListener('click', () => {
+          closeSheet();
+          openReportUserSheet(user);
         });
       };
 

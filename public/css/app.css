@@ -1974,13 +1974,13 @@ body.keyboard-open .sheet {
 /* Bottom nav (mobile) */
 .bottom-nav {
   position: fixed;
-  left: max(12px, env(safe-area-inset-left, 0px));
-  right: max(12px, env(safe-area-inset-right, 0px));
+  left: max(10px, env(safe-area-inset-left, 0px));
+  right: max(10px, env(safe-area-inset-right, 0px));
   bottom: calc(10px + var(--safe-b, 0px));
   margin-inline: auto;
   max-width: 430px;
-  min-height: 60px;
-  padding: 6px 8px;
+  min-height: 62px;
+  padding: 6px;
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   align-items: center;
@@ -2013,9 +2013,10 @@ body.keyboard-open .sheet {
   align-items: center;
   justify-content: center;
   gap: 3px;
-  width: min(58px, calc(100% - 4px));
-  height: 42px;
-  padding: 4px;
+  width: min(60px, calc(100% - 4px));
+  min-height: 44px;
+  height: auto;
+  padding: 5px 4px;
   border-radius: 16px;
   border: 1px solid transparent;
 }

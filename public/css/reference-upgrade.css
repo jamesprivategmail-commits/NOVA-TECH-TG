@@ -773,15 +773,15 @@ body.theme-light .message:not(.own) .bubble {
 @media (max-width: 899px) {
   .bottom-nav {
     position: fixed;
-    left: max(12px, env(safe-area-inset-left, 0px));
-    right: max(12px, env(safe-area-inset-right, 0px));
+    left: max(10px, env(safe-area-inset-left, 0px));
+    right: max(10px, env(safe-area-inset-right, 0px));
     bottom: calc(10px + var(--safe-b, 0px));
     margin-inline: auto;
     width: auto;
     max-width: 430px;
     height: auto;
-    min-height: 60px;
-    padding: 6px 8px;
+    min-height: 62px;
+    padding: 6px;
     background: rgba(12, 12, 16, 0.94);
     backdrop-filter: blur(20px);
     -webkit-backdrop-filter: blur(20px);
@@ -827,10 +827,11 @@ body.theme-light .message:not(.own) .bubble {
     align-items: center;
     justify-content: center;
     gap: 3px;
-    width: min(58px, calc(100% - 4px));
-    height: 42px;
+    width: min(60px, calc(100% - 4px));
+    min-height: 44px;
+    height: auto;
     margin: 0;
-    padding: 4px;
+    padding: 5px 4px;
     border-radius: 16px;
     border: 1px solid transparent;
     background: transparent;
@@ -871,14 +872,14 @@ body.theme-light .message:not(.own) .bubble {
     font-weight: 600;
   }
   .bottom-nav .nav-dot {
-    top: 2px;
-    right: 7px;
+    top: 3px;
+    right: 8px;
     margin-right: 0;
     background: var(--accent, var(--red));
   }
   .bottom-nav .nav-dot:not(.hidden):not(:empty) {
-    top: 1px;
-    right: 4px;
+    top: 2px;
+    right: 5px;
     margin-right: 0;
   }
 }

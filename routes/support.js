@@ -13,7 +13,7 @@ const {
   getAllSupportTickets,
   createNotification
 } = require('../db/firebase');
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, getTokenFromRequest } = require('../middleware/auth');
 const { requireAdmin } = require('../middleware/admin');
 const { sendSupportEmail } = require('../services/mailer');
 
@@ -22,9 +22,7 @@ const router = express.Router();
 const CONFIRMATION_MESSAGE = 'Your report has been submitted successfully. Our support team will review it.';
 
 async function resolveOptionalAuth(req) {
-  let token = req.cookies?.dc_session || null;
-  const auth = req.headers.authorization || '';
-  if (auth.startsWith('Bearer ')) token = auth.slice(7).trim();
+  const token = getTokenFromRequest(req);
   if (!token) return null;
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
@@ -74,7 +72,7 @@ router.post('/', async (req, res) => {
     }
 
     const normalizedType = TYPE_LABELS[type] ? type : 'contact_support';
-    if (!submitter && normalizedType !== 'account_security' && normalizedType !== 'contact_support') {
+    if (!submitter && !['account_security', 'contact_support', 'report_bug'].includes(normalizedType)) {
       return res.status(401).json({ error: 'Authentication required to submit this report.' });
     }
 

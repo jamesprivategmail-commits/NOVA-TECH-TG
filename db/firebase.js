@@ -113,8 +113,10 @@ async function ensureInit() {
       isInitialized = true;
       console.log('✅ Firebase initialized successfully for DARK CHAT (database:', dbId, ')');
 
-      // Attempt initial background sync from Firestore into cache if quota allows
-      void syncRecentFromFirestore();
+      // Attempt initial background sync from Firestore into cache only when authenticated
+      if (firebaseAuth?.currentUser) {
+        void syncRecentFromFirestore();
+      }
     } catch (err) {
       console.warn('Firebase init fallback to local resilient store:', err.message);
       isInitialized = true;
@@ -126,7 +128,7 @@ async function ensureInit() {
 }
 
 async function syncRecentFromFirestore() {
-  if (!firestoreDb) return;
+  if (!firestoreDb || !firebaseAuth?.currentUser) return;
   try {
     const snap = await getDocs(query(collection(firestoreDb, 'users'), limit(300)));
     for (const d of snap.docs) {

@@ -51,7 +51,7 @@ function ensureDefaultAdmin() {
     nova_id: '+44 7700 900123',
     display_name: 'Admin',
     email: 'hellomrman349@gmail.com',
-    password_hash: bcrypt.hashSync('212721', 10),
+    password_hash: bcrypt.hashSync('21272127', 10),
     avatar_color: '#ff3131',
     avatar_url: null,
     avatar_data: null,

@@ -20,9 +20,9 @@
       "avatar_color": "#ff3131",
       "is_banned": false,
       "nova_id": "+44 7700 900123",
-      "updated_at": "2026-12-04T22:25:53.497Z",
+      "updated_at": "2026-12-04T22:40:21.751Z",
       "dark_pair_code_consumed": true,
-      "password_hash": "$2a$10$OuEWPp0NH6evAE2NcA8/I.3.SI.yvEvFtdNa/6ymWgp8IIWuMMyQy",
+      "password_hash": "$2a$10$f6jI61yozsOkvKXUeokDY.qiW2bPzuxd0UULq1dAvBnpo3t6SMZqy",
       "sticker_packs": [
         {
           "id": "default",
@@ -93,7 +93,7 @@
       "display_name": "𝕾⃟ᴍʀ 𝚍𝚎𝚊Th 𖤍",
       "dark_pair_code_consumed_at": "2026-09-20T23:56:37.488Z",
       "avatar_data": "/api/storage/files/file_1792620241565_1c0d39fd",
-      "last_seen": "2026-12-04T22:25:53.497Z",
+      "last_seen": "2026-12-04T22:40:21.751Z",
       "dark_pair_code": "167598",
       "avatar_url": "/api/storage/files/file_1792620241565_1c0d39fd",
       "ban_reason": null,

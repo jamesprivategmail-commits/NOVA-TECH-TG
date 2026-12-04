@@ -21,7 +21,10 @@ const {
   updateMessage,
   markConversationRead,
   searchMessages,
-  createNotification
+  createNotification,
+  uploadToStorage,
+  canUsersChatDirectly,
+  formatCompactUser
 } = require('../db/firebase');
 const { generateInviteCode } = require('../db/idGen');
 const { requireAuth } = require('../middleware/auth');
@@ -72,10 +75,18 @@ router.post('/dm', async (req, res) => {
       return res.json({ conversationId: notes.id, existed: false, notes: true });
     }
 
-    // Check for existing DM
-    const existing = await findDmBetween(req.user.id, target.id);
-    if (existing) {
-      return res.json({ conversationId: existing.id, existed: true });
+    // Enforce friendship / privacy / existing DM / block rules server-side
+    const access = await canUsersChatDirectly(req.user.id, target.id);
+    if (access.conversation) {
+      return res.json({ conversationId: access.conversation.id, existed: true });
+    }
+    if (!access.allowed) {
+      return res.status(403).json({
+        error: access.reason || 'Cannot start a direct message with this user',
+        requiresMessageRequest: Boolean(access.requiresMessageRequest),
+        code: access.code || 'DM_NOT_ALLOWED',
+        targetUser: formatCompactUser(target)
+      });
     }
 
     const now = new Date().toISOString();
@@ -381,7 +392,7 @@ router.put('/:id', async (req, res) => {
     if (avatarUrl !== undefined) {
       if (!['group', 'channel'].includes(conv.type)) return res.status(400).json({ error: 'Only groups and channels have profile pictures' });
       const role = conv.members?.[req.user.id]?.role || (conv.owner_id === req.user.id ? 'owner' : null);
-      const isAppAdmin = isAdminNovaId(req.user.novaId);
+      const isAppAdmin = isAdminNovaId(req.user.novaId, req.authUser);
       if (!['owner', 'admin'].includes(role) && !isAppAdmin) return res.status(403).json({ error: 'Only the owner or admins can change the profile picture' });
       updates.avatar_url = String(avatarUrl).slice(0, 500);
     }
@@ -477,6 +488,7 @@ router.get('/:id/messages', async (req, res) => {
 // POST /api/conversations/:id/messages - HTTP fallback for serverless deployments
 router.post('/:id/messages', async (req, res) => {
   try {
+    const startedAt = process.hrtime.bigint();
     const conv = await getConversationById(req.params.id);
     if (!conv) return res.status(404).json({ error: 'Conversation not found' });
     const uid = String(req.user.id);
@@ -544,7 +556,7 @@ router.post('/:id/messages', async (req, res) => {
     });
     const sender = await getUserById(req.user.id);
     const recipients = (conv.member_ids || []).filter((id) => String(id) !== String(req.user.id));
-    await Promise.all(recipients.map((recipientId) => createNotification({
+    const createdNotifs = await Promise.all(recipients.map((recipientId) => createNotification({
       userId: recipientId,
       actorId: req.user.id,
       type: 'message',
@@ -598,6 +610,14 @@ router.post('/:id/messages', async (req, res) => {
       io.to(`conv:${req.params.id}`).emit('message:new', messagePayload);
       for (const mid of (conv.member_ids || [])) {
         io.to(`user:${mid}`).emit('message:new', messagePayload);
+      }
+      for (let i = 0; i < recipients.length; i++) {
+        if (createdNotifs[i]) {
+          io.to(`user:${recipients[i]}`).emit('notification:new', {
+            ...createdNotifs[i],
+            actor_name: sender?.display_name || 'Someone'
+          });
+        }
       }
       if (assistantMessage) {
         io.to(`conv:${req.params.id}`).emit('message:new', assistantMessage);

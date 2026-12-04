@@ -1,5 +1,5 @@
 const bcrypt = require('bcryptjs');
-const { getUserById, updateUser, deleteUser, getMessageById } = require('./firebase');
+const { getUserById, updateUser, deleteUser, cleanupRelationshipsOnBlock } = require('./firebase');
 
 async function updateProfileSettings(userId, updates = {}) {
   const user = await getUserById(userId);
@@ -41,7 +41,7 @@ async function getProfileSettings(userId) {
     creatorDetails: user.privacy_settings?.creatorDetails || null,
     starredMessageIds: user.privacy_settings?.starredMessageIds || [],
     devices: user.linked_devices || [
-      { id: 'dev_current', name: 'Web Browser / AI Studio Session', platform: 'Web', lastActive: new Date().toISOString(), isCurrent: true }
+      { id: 'dev_current', name: 'Web Browser / Session', platform: 'Web', lastActive: new Date().toISOString(), isCurrent: true }
     ]
   } : null;
 }
@@ -76,6 +76,7 @@ async function blockUser(userId, targetId) {
   if (!user || !target || String(userId) === String(targetId)) return false;
   const ids = Array.from(new Set([...(user.blocked_user_ids || []), String(targetId)]));
   await updateUser(userId, { blocked_user_ids: ids });
+  await cleanupRelationshipsOnBlock(userId, targetId);
   return true;
 }
 

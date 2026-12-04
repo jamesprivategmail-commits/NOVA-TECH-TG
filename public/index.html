@@ -155,7 +155,7 @@
       <div id="login-credentials" class="stack">
         <label class="field">
           <span class="field-label">DARK CHAT ID</span>
-          <input type="text" id="login-novaid" placeholder="+44 7700 900123" required autocomplete="off">
+          <input type="text" id="login-novaid" placeholder="Enter your DARK CHAT ID" required autocomplete="off">
         </label>
         <label class="field">
           <span class="field-label">Password</span>
@@ -215,6 +215,10 @@
         <button class="icon-btn hidden" id="admin-btn" aria-label="Admin panel" title="Admin panel">
           <svg class="icon"><use href="#i-shield"></use></svg>
         </button>
+        <button class="icon-btn" id="chats-msg-req-btn" aria-label="Message Requests" title="Message Requests">
+          <svg class="icon"><use href="#i-message"></use></svg>
+          <span class="badge hidden" id="chats-msg-req-badge">0</span>
+        </button>
         <button class="icon-btn" id="notifications-btn" aria-label="Notifications" title="Notifications">
           <svg class="icon"><use href="#i-bell"></use></svg>
           <span class="badge hidden" id="notif-badge">0</span>
@@ -236,6 +240,7 @@
       <button class="chip" data-filter="unread" data-label="Unread">Unread</button>
       <button class="chip" data-filter="groups" data-label="Groups">Groups</button>
     </div>
+    <div class="request-quick-strip hidden" id="chats-requests-strip"></div>
     <div class="content scroll" id="chats-list" aria-live="polite"></div>
   </section>
 
@@ -305,7 +310,13 @@
   <!-- DISCOVER -->
   <section class="screen screen-list" id="screen-discover" data-screen="discover" aria-label="Discover" hidden>
     <header class="header">
-      <div class="header-left"><div class="header-title">Discover</div></div>
+      <div class="header-left"><div class="header-title">Contacts</div></div>
+      <div class="header-actions">
+        <button class="icon-btn" id="discover-friend-req-btn" aria-label="Friends Requests" title="Friends Requests">
+          <svg class="icon"><use href="#i-user-plus"></use></svg>
+          <span class="badge hidden" id="discover-friend-req-badge">0</span>
+        </button>
+      </div>
     </header>
     <label class="search" for="discover-search">
       <svg class="icon"><use href="#i-search"></use></svg>
@@ -313,6 +324,51 @@
     </label>
     <div class="discover-count" id="discover-count" aria-live="polite"></div>
     <div class="content scroll" id="discover-list" aria-live="polite"></div>
+  </section>
+
+  <!-- FRIENDS REQUESTS -->
+  <section class="screen screen-list" id="screen-friend-requests" data-screen="friend-requests" aria-label="Friends Requests" hidden>
+    <header class="header">
+      <div class="header-left">
+        <button type="button" class="icon-btn back" id="fr-back-btn" aria-label="Back" title="Back">
+          <svg class="icon"><use href="#i-arrow-left"></use></svg>
+        </button>
+        <div class="header-title">Friends Requests</div>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="icon-btn" id="fr-add-btn" aria-label="Add Friend" title="Send friend request">
+          <svg class="icon"><use href="#i-user-plus"></use></svg>
+        </button>
+      </div>
+    </header>
+    <div class="tabs req-subtabs" id="fr-subtabs" role="tablist">
+      <button type="button" class="active" data-fr-tab="incoming">Incoming <span class="req-tab-count hidden" id="fr-tab-incoming-count">0</span></button>
+      <button type="button" data-fr-tab="sent">Sent <span class="req-tab-count hidden" id="fr-tab-sent-count">0</span></button>
+      <button type="button" data-fr-tab="friends">Friends <span class="req-tab-count hidden" id="fr-tab-friends-count">0</span></button>
+    </div>
+    <div class="content scroll" id="fr-list" aria-live="polite"></div>
+  </section>
+
+  <!-- MESSAGE REQUESTS -->
+  <section class="screen screen-list" id="screen-message-requests" data-screen="message-requests" aria-label="Message Requests" hidden>
+    <header class="header">
+      <div class="header-left">
+        <button type="button" class="icon-btn back" id="mr-back-btn" aria-label="Back to Chats" title="Back to Chats">
+          <svg class="icon"><use href="#i-arrow-left"></use></svg>
+        </button>
+        <div class="header-title">Message Requests</div>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="icon-btn" id="mr-refresh-btn" aria-label="Refresh message requests" title="Refresh">
+          <svg class="icon"><use href="#i-refresh"></use></svg>
+        </button>
+      </div>
+    </header>
+    <div class="tabs req-subtabs" id="mr-subtabs" role="tablist">
+      <button type="button" class="active" data-mr-tab="incoming">Inbox <span class="req-tab-count hidden" id="mr-tab-incoming-count">0</span></button>
+      <button type="button" data-mr-tab="sent">Sent <span class="req-tab-count hidden" id="mr-tab-sent-count">0</span></button>
+    </div>
+    <div class="content scroll" id="mr-list" aria-live="polite"></div>
   </section>
 
   <!-- PROFILE -->
@@ -540,6 +596,8 @@
       <button class="drawer-row" id="drawer-saved"><span class="drawer-row-icon blue"><svg class="icon"><use href="#i-bookmark"></use></svg></span><span>Saved Messages</span></button>
       <button class="drawer-row" data-drawer-filter="archived"><span class="drawer-row-icon yellow"><svg class="icon"><use href="#i-archive"></use></svg></span><span>Archived Chats</span></button>
       <button class="drawer-row" data-drawer-tab="discover"><span class="drawer-row-icon orange"><svg class="icon"><use href="#i-users"></use></svg></span><span>Contacts</span></button>
+      <button class="drawer-row" id="drawer-friend-requests" data-drawer-tab="friend-requests"><span class="drawer-row-icon cyan"><svg class="icon"><use href="#i-user-plus"></use></svg></span><span class="grow" style="text-align:left">Friends Requests</span><span class="drawer-badge hidden" id="drawer-friend-req-badge">0</span></button>
+      <button class="drawer-row" id="drawer-message-requests" data-drawer-tab="message-requests"><span class="drawer-row-icon purple"><svg class="icon"><use href="#i-message"></use></svg></span><span class="grow" style="text-align:left">Message Requests</span><span class="drawer-badge hidden" id="drawer-msg-req-badge">0</span></button>
       <button class="drawer-row" id="drawer-calls"><span class="drawer-row-icon green"><svg class="icon"><use href="#i-phone"></use></svg></span><span>Calls</span></button>
     </div>
     <div class="drawer-group"><span class="drawer-section-label">DARK CHAT</span>

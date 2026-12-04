@@ -31,6 +31,7 @@ export function initChats() {
     list: $('#chats-list'),
     search: $('#chats-search'),
     filters: $('#chat-filters'),
+    requestsStrip: $('#chats-requests-strip'),
     newBtn: $('#new-chat-btn'),
     updatesBtn: $('#header-updates-btn'),
     archiveBackBtn: $('#archive-back-btn')
@@ -60,6 +61,8 @@ export function initChats() {
   els.updatesBtn?.addEventListener('click', () => emit('tab:show', 'posts'));
 
   on('conversations:changed', () => { renderChats(); updateFilterChips(); updateChatsNavDot(); });
+  on('friends:changed', () => renderRequestsStrip());
+  on('message-requests:changed', () => renderRequestsStrip());
   on('unread:changed', () => { updateFilterChips(); updateChatsNavDot(); });
   on('settings:changed', () => { renderChats(); updateFilterChips(); updateChatsNavDot(); });
   on('chat:open', (conv) => {
@@ -83,8 +86,32 @@ export function initChats() {
 
   // Render immediately if we have cached conversations
   renderChats();
+  renderRequestsStrip();
   updateFilterChips();
   updateChatsNavDot();
+}
+
+export function renderRequestsStrip() {
+  const strip = els.requestsStrip || $('#chats-requests-strip');
+  if (!strip) return;
+  const msgCount = state.messageRequests?.incoming?.length ?? state.messageRequests?.unreadCount ?? 0;
+  const frCount = state.friendsData?.incoming?.length ?? state.friendsData?.unreadCount ?? 0;
+  if (msgCount < 1 && frCount < 1) {
+    strip.innerHTML = '';
+    strip.classList.add('hidden');
+    return;
+  }
+  strip.classList.remove('hidden');
+  strip.innerHTML = `
+    ${msgCount > 0 ? `<button type="button" class="request-strip-pill" id="strip-msg-req">
+      ${icon('message')} <span>Message Requests</span> <b>${msgCount}</b>
+    </button>` : ''}
+    ${frCount > 0 ? `<button type="button" class="request-strip-pill" id="strip-fr-req">
+      ${icon('user-plus')} <span>Friends Requests</span> <b>${frCount}</b>
+    </button>` : ''}
+  `;
+  strip.querySelector('#strip-msg-req')?.addEventListener('click', () => emit('navigate:message-requests', { tab: 'incoming' }));
+  strip.querySelector('#strip-fr-req')?.addEventListener('click', () => emit('navigate:friend-requests', { tab: 'incoming' }));
 }
 
 function updateFilterChips() {
@@ -366,14 +393,14 @@ export function openNewChatSheet() {
         <div id="new-error" class="alert alert-error hidden"></div>
         <div id="pane-dm">
           <label class="field"><span class="field-label">DARK CHAT ID</span>
-            <input class="input" id="dm-novaid" placeholder="+1-626-715-0000" autocomplete="off"></label>
+            <input class="input" id="dm-novaid" placeholder="Enter DARK CHAT ID" autocomplete="off"></label>
           <button type="button" class="btn btn-ghost btn-block" id="open-notes-btn" style="margin-top:10px">Bookmark · Saved Messages (chat yourself)</button>
         </div>
         <div id="pane-group" class="hidden">
           <label class="field"><span class="field-label">Group name</span>
             <input class="input" id="group-name" placeholder="Weekend Squad"></label>
           <label class="field"><span class="field-label">Members (DARK CHAT IDs, comma separated)</span>
-            <input class="input" id="group-members" placeholder="+1-626-715-0000, +1-626-715-0001"></label>
+            <input class="input" id="group-members" placeholder="DARK CHAT IDs separated by commas"></label>
         </div>
         <div id="pane-channel" class="hidden">
           <label class="field"><span class="field-label">Channel name</span>
@@ -485,6 +512,11 @@ export function openNewChatSheet() {
             if (conv) emit('chat:open', conv);
           }
         } catch (err) {
+          if (err instanceof ApiError && err.data?.requiresMessageRequest && err.data?.targetUser) {
+            closeSheet();
+            emit('message-request:compose', { targetUser: err.data.targetUser });
+            return;
+          }
           showError(err instanceof ApiError ? err.message : 'Something went wrong');
         } finally {
           setBusy(btn, false);

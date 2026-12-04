@@ -1,6 +1,6 @@
 const express = require('express');
-const { uploadToStorage, getStorageFile } = require('../db/firebase');
-const { requireAuth } = require('../middleware/auth');
+const { uploadToStorage, getStorageFile, canViewUserStatus } = require('../db/firebase');
+const { requireAuth, resolveAuthUser } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -55,6 +55,21 @@ router.all('/files/:fileId', async (req, res) => {
       return res.status(404).json({ error: 'File not found' });
     }
 
+    const isFriendsOnly = file.visibility === 'friends' || file.resourceType === 'status';
+    if (isFriendsOnly) {
+      const auth = await resolveAuthUser(req);
+      if (!auth) {
+        return res.status(401).json({ error: 'Authentication required to view this media' });
+      }
+      if (auth.banned || !auth.user) {
+        return res.status(403).json({ error: 'Account unavailable' });
+      }
+      const allowed = await canViewUserStatus(auth.user.id, file.userId);
+      if (!allowed) {
+        return res.status(403).json({ error: 'Only accepted friends can view this status media' });
+      }
+    }
+
     const buffer = file.buffer || (file.data ? Buffer.from(file.data, 'base64') : Buffer.alloc(0));
     const mimeType = file.mimeType || 'application/octet-stream';
     const totalSize = buffer.length || file.size || 0;
@@ -64,7 +79,12 @@ router.all('/files/:fileId', async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type, Accept');
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    if (isFriendsOnly) {
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.setHeader('Vary', 'Cookie, Authorization');
+    } else {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    }
     if (file.filename) {
       res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(file.filename)}"`);
     }

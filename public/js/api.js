@@ -117,6 +117,7 @@ export const api = {
   // auth
   signup: (displayName, password) => request('/auth/signup', { method: 'POST', body: { displayName, password }, auth: false }),
   login: (novaId, password, twoFactorPin = null) => request('/auth/login', { method: 'POST', body: { novaId, password, twoFactorPin }, auth: false }),
+  logout: () => request('/auth/logout', { method: 'POST', body: {} }),
   me: () => request('/auth/me'),
   updateMe: (payload) => request('/auth/me', { method: 'PUT', body: payload }),
   lookup: (novaId) => request(`/auth/lookup/${encodeURIComponent(novaId)}`),
@@ -182,10 +183,34 @@ export const api = {
   deleteAccount: (password) => request('/profile/delete-account', { method: 'POST', body: { password } }),
   toggleStar: (messageId) => request(`/profile/starred/${encodeURIComponent(messageId)}`, { method: 'POST' }),
   backupDataUrl: () => `${apiOrigin()}/api/profile/backup`,
-  block: (novaId) => request('/profile/block', { method: 'POST', body: { novaId } }),
+  block: (novaIdOrPayload) => request('/profile/block', {
+    method: 'POST',
+    body: typeof novaIdOrPayload === 'object' && novaIdOrPayload !== null ? novaIdOrPayload : { novaId: novaIdOrPayload }
+  }),
   stickerPacks: () => request('/profile/stickers'),
   addSticker: (payload) => request('/profile/stickers', { method: 'POST', body: payload }),
   unblock: (userId) => request('/profile/unblock', { method: 'POST', body: { userId } }),
+
+  // friends & friend requests
+  friends: () => request('/friends'),
+  sendFriendRequest: (payload) => request('/friends/request', {
+    method: 'POST',
+    body: typeof payload === 'string' ? { targetUserId: payload } : payload
+  }),
+  acceptFriendRequest: (id) => request(`/friends/requests/${encodeURIComponent(id)}/accept`, { method: 'POST', body: {} }),
+  declineFriendRequest: (id) => request(`/friends/requests/${encodeURIComponent(id)}/decline`, { method: 'POST', body: {} }),
+  cancelFriendRequest: (id) => request(`/friends/requests/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: {} }),
+  deleteFriendRequest: (id) => request(`/friends/requests/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  blockFriendRequest: (id) => request(`/friends/requests/${encodeURIComponent(id)}/block`, { method: 'POST', body: {} }),
+  removeFriend: (userId) => request(`/friends/${encodeURIComponent(userId)}`, { method: 'DELETE' }),
+
+  // message requests
+  messageRequests: () => request('/message-requests'),
+  sendMessageRequest: (payload) => request('/message-requests', { method: 'POST', body: payload }),
+  acceptMessageRequest: (id) => request(`/message-requests/${encodeURIComponent(id)}/accept`, { method: 'POST', body: {} }),
+  declineMessageRequest: (id) => request(`/message-requests/${encodeURIComponent(id)}/decline`, { method: 'POST', body: {} }),
+  deleteMessageRequest: (id) => request(`/message-requests/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  blockMessageRequest: (id) => request(`/message-requests/${encodeURIComponent(id)}/block`, { method: 'POST', body: {} }),
 
   // discover
   discover: (search) => request(`/discover/users${search ? `?search=${encodeURIComponent(search)}` : ''}`),

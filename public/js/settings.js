@@ -11,7 +11,7 @@ const PRIVACY_TOGGLES = [
   { key: 'lastSeen', label: 'Show last seen', hint: 'Show the last time you were online', icon: 'eye' },
   { key: 'readReceipts', label: 'Read receipts', hint: 'Share when you have read messages', icon: 'check-check' },
   { key: 'profilePhoto', label: 'Profile photo visible', hint: 'Show your photo to everyone', icon: 'image' },
-  { key: 'status', label: 'Share my status', hint: 'Let others see your status updates', icon: 'status' }
+  { key: 'status', label: 'Share my status with friends', hint: 'Only accepted friends can view your status updates', icon: 'status' }
 ];
 
 const CHAT_TOGGLES = [
@@ -36,8 +36,24 @@ const NOTIF_TOGGLES = [
 ];
 
 const VISIBILITY = [
-  { key: 'whoCanMessage', label: 'Who can message me', options: ['everyone', 'contacts', 'nobody'] },
-  { key: 'whoCanAddToGroups', label: 'Who can add me to groups', options: ['everyone', 'contacts', 'nobody'] }
+  {
+    key: 'whoCanMessage',
+    label: 'Who can message me',
+    options: [
+      { value: 'everyone', label: 'Everyone (requests for non-friends)' },
+      { value: 'contacts', label: 'Friends only' },
+      { value: 'nobody', label: 'Nobody' }
+    ]
+  },
+  {
+    key: 'whoCanAddToGroups',
+    label: 'Who can add me to groups',
+    options: [
+      { value: 'everyone', label: 'Everyone' },
+      { value: 'contacts', label: 'Friends only' },
+      { value: 'nobody', label: 'Nobody' }
+    ]
+  }
 ];
 
 function isOn(settings, key, defaultOn = true) {
@@ -101,7 +117,7 @@ export function settingsGroupHtml() {
       <span class="setting-icon">${icon('users')}</span>
       <span class="setting-copy">${escapeHtml(v.label)}</span>
       <select class="input" data-visibility="${v.key}" style="min-height:40px;width:auto">
-        ${v.options.map((o) => `<option value="${o}" ${(s[v.key] || 'everyone') === o ? 'selected' : ''}>${o}</option>`).join('')}
+        ${v.options.map((o) => `<option value="${o.value}" ${(s[v.key] || 'everyone') === o.value ? 'selected' : ''}>${escapeHtml(o.label)}</option>`).join('')}
       </select>
     </div>`).join('');
   const chats = CHAT_TOGGLES.map((t) => toggleRow(t, s)).join('');

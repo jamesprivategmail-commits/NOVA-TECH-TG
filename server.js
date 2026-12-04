@@ -16,11 +16,11 @@ const adminRoutes = require('./routes/admin');
 const storageRoutes = require('./routes/storage');
 const profileRoutes = require('./routes/profile');
 const discoverRoutes = require('./routes/discover');
+const friendRoutes = require('./routes/friends');
+const messageRequestRoutes = require('./routes/messageRequests');
 const { initSockets } = require('./sockets');
 
-if (!process.env.JWT_SECRET) {
-  process.env.JWT_SECRET = 'darkchat-firebase-jwt-secret-2026';
-}
+require('./config/secrets');
 
 // Prevent unhandled errors from terminating Node.js process
 process.on('uncaughtException', (err) => {
@@ -47,6 +47,8 @@ app.use(express.static(path.join(__dirname, 'public')));
 app.use('/api/storage', storageRoutes);
 app.use('/api/profile', profileRoutes);
 app.use('/api/discover', discoverRoutes);
+app.use('/api/friends', friendRoutes);
+app.use('/api/message-requests', messageRequestRoutes);
 
 // API routes
 app.use('/api/auth', authRoutes);

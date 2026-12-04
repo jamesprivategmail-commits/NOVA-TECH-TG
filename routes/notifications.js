@@ -2,7 +2,9 @@ const express = require('express');
 const {
   getNotifications,
   getUnreadNotificationCount,
-  markNotificationsRead
+  markNotificationsRead,
+  getFriendRequestsForUser,
+  getMessageRequestsForUser
 } = require('../db/firebase');
 const { requireAuth } = require('../middleware/auth');
 
@@ -23,8 +25,16 @@ router.get('/', async (req, res) => {
 // GET /api/notifications/unread-count
 router.get('/unread-count', async (req, res) => {
   try {
-    const count = await getUnreadNotificationCount(req.user.id);
-    res.json({ count });
+    const [count, fr, mr] = await Promise.all([
+      getUnreadNotificationCount(req.user.id),
+      getFriendRequestsForUser(req.user.id),
+      getMessageRequestsForUser(req.user.id)
+    ]);
+    res.json({
+      count,
+      friendRequestsCount: fr.unreadCount || 0,
+      messageRequestsCount: mr.unreadCount || 0
+    });
   } catch (err) {
     console.error('Get unread count error:', err);
     res.status(500).json({ error: 'Failed to get unread count' });

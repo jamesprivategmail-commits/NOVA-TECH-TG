@@ -1,31 +1,10 @@
 const fs = require('fs');
 const path = require('path');
-const bcrypt = require('bcryptjs');
 
 const STORE_PATH = path.join(__dirname, 'data-store.json');
 
-// Precomputed bcrypt hash for '21272127'
-const ADMIN_PASSWORD_HASH = bcrypt.hashSync('21272127', 10);
-
 const defaultStore = {
   users: {
-    'u_1789899726676_828027': {
-      id: 'u_1789899726676_828027',
-      nova_id: '+44 7700 900123',
-      display_name: 'DARK CHAT Admin',
-      password_hash: ADMIN_PASSWORD_HASH,
-      avatar_color: '#ff3131',
-      avatar_url: '/assets/logo.jpg',
-      avatar_data: '/assets/logo.jpg',
-      avatar_mime: 'image/jpeg',
-      bio: 'Official DARK CHAT Administrator',
-      is_verified: true,
-      is_banned: false,
-      ban_reason: null,
-      dark_pair_linked: true,
-      created_at: '2026-09-20T10:22:06.676Z',
-      last_seen: new Date().toISOString()
-    },
     'u_dark_pair': {
       id: 'u_dark_pair',
       nova_id: 'DARK-PAIR',
@@ -37,8 +16,9 @@ const defaultStore = {
       is_verified: true,
       is_system: true,
       is_banned: false,
-      created_at: '2026-09-20T10:22:06.676Z',
-      last_seen: new Date().toISOString()
+      friends: [],
+      created_at: '2026-09-20T23:33:30.096Z',
+      last_seen: '2026-09-20T23:33:30.096Z'
     }
   },
   conversations: {},
@@ -48,7 +28,9 @@ const defaultStore = {
   comments: {}, // postId -> [comments]
   notifications: {}, // userId -> [notifications]
   calls: {},
-  storage_files: {}
+  storage_files: {},
+  friend_requests: {},
+  message_requests: {}
 };
 
 let store = defaultStore;
@@ -58,10 +40,6 @@ function loadStore() {
     if (fs.existsSync(STORE_PATH)) {
       const raw = fs.readFileSync(STORE_PATH, 'utf8');
       const parsed = JSON.parse(raw);
-      // Clean up any stale duplicate u_admin_master that collides with +1-999-234-8321
-      if (parsed.users && parsed.users['u_admin_master']) {
-        delete parsed.users['u_admin_master'];
-      }
       store = {
         users: { ...defaultStore.users, ...(parsed.users || {}) },
         conversations: { ...defaultStore.conversations, ...(parsed.conversations || {}) },
@@ -71,15 +49,10 @@ function loadStore() {
         comments: { ...defaultStore.comments, ...(parsed.comments || {}) },
         notifications: { ...defaultStore.notifications, ...(parsed.notifications || {}) },
         calls: { ...defaultStore.calls, ...(parsed.calls || {}) },
-        storage_files: { ...defaultStore.storage_files, ...(parsed.storage_files || {}) }
+        storage_files: { ...defaultStore.storage_files, ...(parsed.storage_files || {}) },
+        friend_requests: { ...(parsed.friend_requests || {}) },
+        message_requests: { ...(parsed.message_requests || {}) }
       };
-      // Ensure admin user has updated ID +44 7700 900123
-      if (store.users['u_1789899726676_828027']) {
-        store.users['u_1789899726676_828027'].nova_id = '+44 7700 900123';
-        if (!store.users['u_1789899726676_828027'].password_hash) {
-          store.users['u_1789899726676_828027'].password_hash = ADMIN_PASSWORD_HASH;
-        }
-      }
     } else {
       saveStoreSync();
     }
@@ -98,7 +71,6 @@ function scheduleSave() {
 
 function saveStoreSync() {
   try {
-    // Avoid saving huge base64 chunk data in main JSON if large
     fs.writeFileSync(STORE_PATH, JSON.stringify(store, null, 2), 'utf8');
   } catch (err) {
     console.error('Failed to save data-store.json:', err.message);
@@ -167,7 +139,7 @@ module.exports = {
   },
 
   getUserCount() {
-    return Object.values(store.users).filter(u => !u?.is_banned).length;
+    return Object.values(store.users).filter(u => !u?.is_banned && !u?.is_system).length;
   },
 
   // Conversations
@@ -185,7 +157,6 @@ module.exports = {
   updateConversation(id, updates) {
     const existing = store.conversations[String(id)];
     if (!existing) return null;
-    // Support nested updates like members.userId
     const updated = { ...existing };
     for (const [k, v] of Object.entries(updates)) {
       if (k.startsWith('members.') && typeof v === 'object') {
@@ -247,7 +218,7 @@ module.exports = {
     if (!msgId) return null;
     const cid = String(convId);
     const targetId = String(msgId).trim();
-    let msgs = store.messages[cid] || [];
+    const msgs = store.messages[cid] || [];
     let msg = msgs.find(m => String(m.id).trim() === targetId);
     if (!msg) {
       for (const list of Object.values(store.messages)) {
@@ -390,5 +361,47 @@ module.exports = {
   deleteStorageFile(fileId) {
     delete store.storage_files[String(fileId)];
     scheduleSave();
+  },
+
+  // Friend Requests
+  setFriendRequest(reqObj) {
+    if (!reqObj || !reqObj.id) return;
+    store.friend_requests[String(reqObj.id)] = { ...reqObj };
+    saveStoreSync();
+  },
+
+  getFriendRequestById(id) {
+    if (!id) return null;
+    return store.friend_requests[String(id)] || null;
+  },
+
+  getAllFriendRequests() {
+    return Object.values(store.friend_requests);
+  },
+
+  deleteFriendRequest(id) {
+    delete store.friend_requests[String(id)];
+    saveStoreSync();
+  },
+
+  // Message Requests
+  setMessageRequest(reqObj) {
+    if (!reqObj || !reqObj.id) return;
+    store.message_requests[String(reqObj.id)] = { ...reqObj };
+    saveStoreSync();
+  },
+
+  getMessageRequestById(id) {
+    if (!id) return null;
+    return store.message_requests[String(id)] || null;
+  },
+
+  getAllMessageRequests() {
+    return Object.values(store.message_requests);
+  },
+
+  deleteMessageRequest(id) {
+    delete store.message_requests[String(id)];
+    saveStoreSync();
   }
 };

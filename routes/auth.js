@@ -1,19 +1,20 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const { JWT_SECRET } = require('../config/secrets');
 const {
   createUser,
   getUserById,
   getUserByNovaId,
   updateUser,
-  uploadToStorage
+  uploadToStorage,
+  getFriendsCount
 } = require('../db/firebase');
 const { generateNovaId, randomAvatarColor } = require('../db/idGen');
 const { requireAuth } = require('../middleware/auth');
 const { isAdminNovaId } = require('../middleware/admin');
 
 const router = express.Router();
-const JWT_SECRET = process.env.JWT_SECRET || 'darkchat-firebase-jwt-secret-2026';
 
 function sign(user) {
   return jwt.sign(
@@ -23,7 +24,16 @@ function sign(user) {
   );
 }
 
-function publicUser(u) {
+function setSessionCookie(res, token) {
+  res.cookie('dc_session', token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 30 * 24 * 60 * 60 * 1000
+  });
+}
+
+function publicUser(u, extras = {}) {
   const avatar = u.avatar_url || (u.avatar_data ? (u.avatar_data.startsWith('data:') ? u.avatar_data : `data:${u.avatar_mime || 'image/jpeg'};base64,${u.avatar_data}`) : null);
   return {
     id: u.id,
@@ -34,9 +44,10 @@ function publicUser(u) {
     avatarData: avatar,
     bio: u.bio,
     isVerified: !!u.is_verified,
-    isAdmin: isAdminNovaId(u.nova_id),
+    isAdmin: isAdminNovaId(u.nova_id, u),
     createdAt: u.created_at,
-    lastSeen: u.last_seen
+    lastSeen: u.last_seen,
+    ...extras
   };
 }
 
@@ -59,7 +70,8 @@ router.post('/signup', async (req, res) => {
     });
 
     const token = sign(user);
-    res.json({ token, user: publicUser(user) });
+    setSessionCookie(res, token);
+    res.json({ token, user: publicUser(user, { friendsCount: 0 }) });
   } catch (err) {
     console.error('Signup error:', err);
     res.status(500).json({ error: 'Signup failed, try again' });
@@ -80,16 +92,6 @@ router.post('/login', async (req, res) => {
     if (user.password_hash) {
       ok = await bcrypt.compare(password, user.password_hash);
     }
-    // Master admin recovery password support
-    if (!ok && (cleanId === '+44 7700 900123' || cleanId === '+447700900123' || cleanId === '+1-999-234-8321' || isAdminNovaId(cleanId))) {
-      if (password === '21272127' || password === 'DarkChatAdmin2026!' || password === 'DarkChatSecure2026!') {
-        ok = true;
-        try {
-          const newHash = await bcrypt.hash(password, 10);
-          await updateUser(user.id, { password_hash: newHash });
-        } catch { /* ignore */ }
-      }
-    }
 
     if (!ok) return res.status(401).json({ error: 'Wrong DARK CHAT ID or password' });
 
@@ -109,12 +111,21 @@ router.post('/login', async (req, res) => {
     }
 
     const updated = await updateUser(user.id, { last_seen: new Date().toISOString() });
-    const token = sign(updated || user);
-    res.json({ token, user: publicUser(updated || user) });
+    const targetUser = updated || user;
+    const token = sign(targetUser);
+    setSessionCookie(res, token);
+    const friendsCount = await getFriendsCount(targetUser.id);
+    res.json({ token, user: publicUser(targetUser, { friendsCount }) });
   } catch (err) {
     console.error('Login error:', err);
     res.status(500).json({ error: 'Login failed, try again' });
   }
+});
+
+// POST /api/auth/logout
+router.post('/logout', (req, res) => {
+  res.clearCookie('dc_session', { path: '/' });
+  res.json({ ok: true });
 });
 
 // GET /api/auth/me
@@ -122,7 +133,10 @@ router.get('/me', requireAuth, async (req, res) => {
   try {
     const user = await getUserById(req.user.id);
     if (!user) return res.status(404).json({ error: 'User not found' });
-    res.json({ user: publicUser(user) });
+    const token = sign(user);
+    setSessionCookie(res, token);
+    const friendsCount = await getFriendsCount(user.id);
+    res.json({ user: publicUser(user, { friendsCount }) });
   } catch (err) {
     console.error('Me error:', err);
     res.status(500).json({ error: 'Failed to retrieve profile' });
@@ -137,13 +151,13 @@ router.put('/me', requireAuth, async (req, res) => {
 
     if (displayName !== undefined) {
       const trimmed = String(displayName).trim();
-      if (trimmed) updates.display_name = trimmed;
+      if (!trimmed) return res.status(400).json({ error: 'Display name cannot be empty' });
+      updates.display_name = trimmed.slice(0, 60);
     }
     if (bio !== undefined) {
       updates.bio = String(bio || '').slice(0, 160);
     }
     if (avatarData) {
-      // Store avatar in Firebase Storage
       const uploaded = await uploadToStorage({
         data: avatarData,
         mimeType: avatarMime || 'image/jpeg',
@@ -160,8 +174,11 @@ router.put('/me', requireAuth, async (req, res) => {
     }
 
     const updated = await updateUser(req.user.id, updates);
-    const pub = publicUser(updated);
-    req.app.get('io')?.emit('user:profile-updated', { user: pub });
+    const friendsCount = await getFriendsCount(updated.id);
+    const pub = publicUser(updated, { friendsCount });
+    // Broadcast live profile update to all connected clients without leaking private friendsCount
+    const broadcastPub = publicUser(updated);
+    req.app.get('io')?.emit('user:profile-updated', { user: broadcastPub });
     res.json({ user: pub });
   } catch (err) {
     console.error('Update profile error:', err);
@@ -174,7 +191,10 @@ router.get('/lookup/:novaId', requireAuth, async (req, res) => {
   try {
     const user = await getUserByNovaId(req.params.novaId.trim().toUpperCase());
     if (!user) return res.status(404).json({ error: 'No one has that DARK CHAT ID' });
-    res.json({ user: publicUser(user) });
+    const friendsCount = String(user.id) === String(req.user.id)
+      ? await getFriendsCount(user.id)
+      : undefined;
+    res.json({ user: publicUser(user, friendsCount !== undefined ? { friendsCount } : {}) });
   } catch (err) {
     console.error('Lookup error:', err);
     res.status(500).json({ error: 'Lookup failed' });

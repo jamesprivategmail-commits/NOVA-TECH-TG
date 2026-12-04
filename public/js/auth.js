@@ -177,6 +177,7 @@ export function hideAuth() {
 }
 
 export function forceLogout(message) {
+  api.logout().catch(() => {});
   clearSession();
   showAuth();
   if (message) showError(message);
@@ -184,6 +185,7 @@ export function forceLogout(message) {
 
 // exposed for the settings screen
 export function logout() {
+  api.logout().catch(() => {});
   clearSession();
   showAuth();
   toast('Logged out');

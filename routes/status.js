@@ -4,10 +4,13 @@ const {
   getActiveStatuses,
   markStatusViewed,
   deleteStatus,
-  reactToStatus
+  reactToStatus,
+  uploadToStorage,
+  canViewStatus,
+  getFriendsList
 } = require('../db/firebase');
-const { uploadToStorage } = require('../db/firebase');
 const { requireAuth } = require('../middleware/auth');
+const { isAdminNovaId } = require('../middleware/admin');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -29,7 +32,9 @@ router.post('/', async (req, res) => {
           data: mediaData,
           mimeType: mediaMime || (normalizedMediaType === 'video' ? 'video/mp4' : 'image/jpeg'),
           filename: `status_${Date.now()}.${(mediaMime || 'image/jpeg').split('/')[1]?.split(';')[0] || (normalizedMediaType === 'video' ? 'mp4' : 'jpg')}`,
-          userId: req.user.id
+          userId: req.user.id,
+          visibility: 'friends',
+          resourceType: 'status'
         });
         mediaUrl = uploaded.url;
       } catch (uploadErr) {
@@ -49,7 +54,14 @@ router.post('/', async (req, res) => {
       mediaMime: mediaMime || null
     });
 
-    req.app.get('io')?.emit('status:feed-updated', { newStatus: status });
+    const io = req.app.get('io');
+    if (io) {
+      const friends = await getFriendsList(req.user.id);
+      io.to(`user:${req.user.id}`).emit('status:feed-updated', { newStatus: status });
+      for (const f of friends) {
+        io.to(`user:${f.id}`).emit('status:feed-updated', { newStatus: status });
+      }
+    }
     res.json({ status });
   } catch (err) {
     console.error('Create status error:', err);
@@ -57,7 +69,7 @@ router.post('/', async (req, res) => {
   }
 });
 
-// GET /api/status/feed - active statuses from everyone
+// GET /api/status/feed - active statuses from accepted friends and self only
 router.get('/feed', async (req, res) => {
   try {
     const statuses = await getActiveStatuses(req.user.id);
@@ -71,6 +83,9 @@ router.get('/feed', async (req, res) => {
 // POST /api/status/:id/view
 router.post('/:id/view', async (req, res) => {
   try {
+    if (!(await canViewStatus(req.params.id, req.user.id))) {
+      return res.status(403).json({ error: 'Only accepted friends can view this status' });
+    }
     await markStatusViewed(req.params.id, req.user.id);
     res.json({ ok: true });
   } catch (err) {
@@ -82,6 +97,9 @@ router.post('/:id/view', async (req, res) => {
 // POST /api/status/:id/react { emoji }
 router.post('/:id/react', async (req, res) => {
   try {
+    if (!(await canViewStatus(req.params.id, req.user.id))) {
+      return res.status(403).json({ error: 'Only accepted friends can react to this status' });
+    }
     const emoji = (req.body?.emoji || req.body?.reaction || '').trim();
     if (!emoji) return res.status(400).json({ error: 'Emoji is required' });
     const result = await reactToStatus(req.params.id, req.user.id, emoji);
@@ -96,9 +114,17 @@ router.post('/:id/react', async (req, res) => {
 // DELETE /api/status/:id
 router.delete('/:id', async (req, res) => {
   try {
-    const ok = await deleteStatus(req.params.id, req.user.id, !!req.user.isAdmin);
+    const isAdmin = isAdminNovaId(req.user.novaId, req.authUser);
+    const ok = await deleteStatus(req.params.id, req.user.id, isAdmin);
     if (!ok) return res.status(404).json({ error: 'Status not found or unauthorized' });
-    req.app.get('io')?.emit('status:feed-updated', { deletedId: req.params.id });
+    const io = req.app.get('io');
+    if (io) {
+      const friends = await getFriendsList(req.user.id);
+      io.to(`user:${req.user.id}`).emit('status:feed-updated', { deletedId: req.params.id });
+      for (const f of friends) {
+        io.to(`user:${f.id}`).emit('status:feed-updated', { deletedId: req.params.id });
+      }
+    }
     res.json({ ok: true });
   } catch (err) {
     console.error('Delete status error:', err);

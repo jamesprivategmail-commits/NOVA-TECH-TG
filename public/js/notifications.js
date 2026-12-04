@@ -2,6 +2,8 @@
 import { api } from './api.js';
 import { state, on, emit } from './state.js';
 import { $, icon, escapeHtml, timeAgo, emptyState, errorState, skeletonList, toast, openSheet } from './ui.js';
+import { syncFriendBadges } from './friends.js';
+import { syncMessageRequestBadges } from './messageRequests.js';
 
 let els = {};
 
@@ -10,15 +12,18 @@ export function initNotifications() {
   els.btn?.addEventListener('click', openNotifications);
   on('auth:signed-in', () => refreshUnread());
   on('notification:new', onNewNotification);
+  on('notifications:changed', () => {
+    if ($('#notif-body')) loadNotifications();
+  });
   if (state.token) refreshUnread();
 }
 
 function onNewNotification(notification) {
-  if (!notification || notification.user_id !== state.me?.id) return;
+  if (!notification || String(notification.user_id) !== String(state.me?.id)) return;
   state.unreadNotifications += 1;
   state.notifications = [notification, ...state.notifications.filter((n) => n.id !== notification.id)].slice(0, 50);
   renderBadge();
-  toast(notification.type === 'message' ? `${notification.actor_name || 'Someone'} sent you a message` : 'New notification');
+  toast(notificationText(notification));
 }
 
 export async function refreshUnread() {
@@ -26,6 +31,12 @@ export async function refreshUnread() {
     const res = await api.unreadCount();
     state.unreadNotifications = res.count || 0;
     renderBadge();
+    if (typeof res.friendRequestsCount === 'number') {
+      syncFriendBadges(res.friendRequestsCount);
+    }
+    if (typeof res.messageRequestsCount === 'number') {
+      syncMessageRequestBadges(res.messageRequestsCount);
+    }
   } catch { /* keep silent - badge is non-critical */ }
 }
 
@@ -35,7 +46,6 @@ function renderBadge() {
   const count = state.unreadNotifications;
   badge.textContent = count > 99 ? '99+' : String(count);
   badge.classList.toggle('hidden', !count);
-  // Chats tab dot is owned by chats.js (real message unreads).
 }
 
 function notificationText(n) {
@@ -47,7 +57,31 @@ function notificationText(n) {
     case 'like': return `${actor} liked your update`;
     case 'comment': return `${actor} commented on your update`;
     case 'call': return `${actor} called you`;
+    case 'friend_request': return `${actor} sent you a friend request`;
+    case 'friend_accepted': return `${actor} accepted your friend request`;
+    case 'message_request': return `${actor} sent you a message request`;
+    case 'message_accepted': return `${actor} accepted your message request`;
     default: return n.payload?.text || `${actor} sent a notification`;
+  }
+}
+
+function notificationIcon(type) {
+  switch (type) {
+    case 'message':
+    case 'message_request':
+    case 'message_accepted':
+      return 'message';
+    case 'friend_request':
+    case 'friend_accepted':
+      return 'user-plus';
+    case 'call':
+      return 'phone';
+    case 'like':
+      return 'heart';
+    case 'comment':
+      return 'comment';
+    default:
+      return 'bell';
   }
 }
 
@@ -82,7 +116,7 @@ async function loadNotifications() {
       return;
     }
     body.innerHTML = state.notifications.map((n) => `<button class="option" data-notif="${escapeHtml(n.id)}" data-read="${n.read_at ? '1' : '0'}">
-      <span class="option-icon">${icon(n.type === 'message' ? 'message' : n.type === 'call' ? 'phone' : n.type === 'like' ? 'heart' : n.type === 'comment' ? 'comment' : 'bell')}</span>
+      <span class="option-icon">${icon(notificationIcon(n.type))}</span>
       <span class="option-copy" style="${n.read_at ? '' : 'font-weight:600'}">${escapeHtml(notificationText(n))}
         <small>${escapeHtml(timeAgo(n.created_at))}</small></span>
       ${n.read_at ? '' : '<span class="unread">1</span>'}
@@ -99,8 +133,13 @@ async function loadNotifications() {
           renderBadge();
         } catch { /* ignore */ }
       }
-      if (notification?.type === 'message' && notification.payload?.conversationId) {
+      if (!notification) return;
+      if ((notification.type === 'message' || notification.type === 'message_accepted') && notification.payload?.conversationId) {
         emit('notification:open-chat', { conversationId: notification.payload.conversationId });
+      } else if (notification.type === 'friend_request' || notification.type === 'friend_accepted') {
+        emit('notification:open-friend-requests');
+      } else if (notification.type === 'message_request') {
+        emit('notification:open-message-requests');
       }
     }));
   } catch (err) {
@@ -108,3 +147,4 @@ async function loadNotifications() {
     $('#retry-notif')?.addEventListener('click', loadNotifications);
   }
 }
+

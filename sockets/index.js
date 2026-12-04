@@ -18,7 +18,7 @@ const {
 } = require('../db/firebase');
 const { roleFor, hasPermission } = require('../db/conversationPermissions');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'darkchat-firebase-jwt-secret-2026';
+const { JWT_SECRET } = require('../config/secrets');
 
 function initSockets(io) {
   const onlineSockets = new Map();
@@ -34,7 +34,8 @@ function initSockets(io) {
     try {
       const payload = jwt.verify(token, JWT_SECRET);
       const user = await getUserById(payload.id);
-      if (user?.is_banned) return next(new Error('Account banned'));
+      if (!user) return next(new Error('Account not found'));
+      if (user.is_banned) return next(new Error('Account banned'));
       socket.user = payload;
       next();
     } catch (err) {

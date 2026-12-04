@@ -1,6 +1,6 @@
 // app.js - boot + router
 import { api } from './api.js';
-import { state, loadToken, on, emit, saveCachedMe } from './state.js';
+import { state, loadToken, on, emit, saveCachedMe, saveCachedConversations } from './state.js';
 import { $, avatar, toast, openSheet, closeSheet } from './ui.js';
 import { connectSocket, disconnectSocket, sendMessage } from './socket.js';
 
@@ -14,6 +14,8 @@ import { initProfile, renderProfile } from './profile.js';
 import { initSettings, loadProfileSettings } from './settings.js';
 import { initAdmin, openAdminPanel } from './admin.js';
 import { initNotifications, refreshUnread } from './notifications.js';
+import { initFriends, loadFriendsData, openFriendsScreen } from './friends.js';
+import { initMessageRequests, loadMessageRequests, openMessageRequestsScreen } from './messageRequests.js';
 import { initCalls } from './calls.js';
 import { initViewport } from './viewport.js';
 import { applyActiveWallpaper } from './wallpaper.js';
@@ -23,7 +25,9 @@ const SCREENS = {
   status: '#screen-status',
   posts: '#screen-posts',
   discover: '#screen-discover',
-  profile: '#screen-profile'
+  profile: '#screen-profile',
+  'friend-requests': '#screen-friend-requests',
+  'message-requests': '#screen-message-requests'
 };
 
 let currentTab = 'chats';
@@ -102,7 +106,118 @@ export function showTab(name) {
   if (name === 'posts') loadPosts();
   if (name === 'discover') loadDiscover();
   if (name === 'profile') renderProfile();
+  if (name === 'friend-requests') loadFriendsData();
+  if (name === 'message-requests') loadMessageRequests();
   loadedTabs.add(name);
+}
+
+function applyUserProfileUpdate(updated) {
+  if (!updated || !updated.id) return;
+  const uid = String(updated.id);
+
+  if (state.me && String(state.me.id) === uid) {
+    Object.assign(state.me, {
+      displayName: updated.displayName ?? state.me.displayName,
+      avatarUrl: updated.avatarUrl !== undefined ? updated.avatarUrl : state.me.avatarUrl,
+      avatarColor: updated.avatarColor ?? state.me.avatarColor,
+      bio: updated.bio !== undefined ? updated.bio : state.me.bio,
+      isVerified: updated.isVerified !== undefined ? updated.isVerified : state.me.isVerified
+    });
+    saveCachedMe(state.me);
+    renderMeHeader();
+    renderProfile(true);
+  }
+
+  let convChanged = false;
+  for (const conv of state.conversations || []) {
+    if (conv.other_user && String(conv.other_user.id) === uid) {
+      if (updated.displayName !== undefined) {
+        conv.other_user.display_name = updated.displayName;
+        if (conv.type === 'dm') conv.name = updated.displayName;
+      }
+      if (updated.avatarUrl !== undefined) conv.other_user.avatar_url = updated.avatarUrl;
+      if (updated.avatarColor !== undefined) conv.other_user.avatar_color = updated.avatarColor;
+      if (updated.isVerified !== undefined) conv.other_user.is_verified = updated.isVerified;
+      convChanged = true;
+    }
+    if (conv.members && conv.members[uid]) {
+      if (updated.displayName !== undefined) conv.members[uid].display_name = updated.displayName;
+      if (updated.avatarUrl !== undefined) conv.members[uid].avatar_url = updated.avatarUrl;
+      if (updated.avatarColor !== undefined) conv.members[uid].avatar_color = updated.avatarColor;
+      if (updated.isVerified !== undefined) conv.members[uid].is_verified = updated.isVerified;
+      convChanged = true;
+    }
+  }
+  if (state.activeConv?.other_user && String(state.activeConv.other_user.id) === uid) {
+    if (updated.displayName !== undefined) {
+      state.activeConv.other_user.display_name = updated.displayName;
+      if (state.activeConv.type === 'dm') state.activeConv.name = updated.displayName;
+    }
+    if (updated.avatarUrl !== undefined) state.activeConv.other_user.avatar_url = updated.avatarUrl;
+    if (updated.avatarColor !== undefined) state.activeConv.other_user.avatar_color = updated.avatarColor;
+    if (updated.isVerified !== undefined) state.activeConv.other_user.is_verified = updated.isVerified;
+  }
+  if (convChanged) {
+    saveCachedConversations(state.conversations);
+    emit('conversations:changed');
+  }
+
+  let msgsChanged = false;
+  for (const list of Object.values(state.messages || {})) {
+    if (!Array.isArray(list)) continue;
+    for (const m of list) {
+      if (String(m.sender_id) === uid) {
+        if (updated.displayName !== undefined) m.display_name = updated.displayName;
+        if (updated.avatarUrl !== undefined) m.avatar_url = updated.avatarUrl;
+        if (updated.avatarColor !== undefined) m.avatar_color = updated.avatarColor;
+        if (updated.isVerified !== undefined) m.is_verified = updated.isVerified;
+        msgsChanged = true;
+      }
+    }
+  }
+  if (msgsChanged || state.activeConv?.other_user?.id === uid) {
+    emit('chat:user-updated', updated);
+  }
+
+  let postsChanged = false;
+  for (const p of state.posts || []) {
+    if (String(p.user_id) === uid) {
+      if (updated.displayName !== undefined) p.display_name = updated.displayName;
+      if (updated.avatarUrl !== undefined) p.avatar_url = updated.avatarUrl;
+      if (updated.avatarColor !== undefined) p.avatar_color = updated.avatarColor;
+      if (updated.isVerified !== undefined) p.is_verified = updated.isVerified;
+      postsChanged = true;
+    }
+    if (p.quote_post && String(p.quote_post.user_id) === uid) {
+      if (updated.displayName !== undefined) p.quote_post.display_name = updated.displayName;
+      if (updated.avatarUrl !== undefined) p.quote_post.avatar_url = updated.avatarUrl;
+      if (updated.avatarColor !== undefined) p.quote_post.avatar_color = updated.avatarColor;
+      if (updated.isVerified !== undefined) p.quote_post.is_verified = updated.isVerified;
+      postsChanged = true;
+    }
+  }
+  if (postsChanged) emit('posts:updated');
+
+  let statusesChanged = false;
+  for (const s of state.statuses || []) {
+    if (String(s.user_id) === uid) {
+      if (updated.displayName !== undefined) s.display_name = updated.displayName;
+      if (updated.avatarUrl !== undefined) s.avatar_url = updated.avatarUrl;
+      if (updated.avatarColor !== undefined) s.avatar_color = updated.avatarColor;
+      if (updated.isVerified !== undefined) s.is_verified = updated.isVerified;
+      statusesChanged = true;
+    }
+  }
+  if (statusesChanged) emit('status:changed');
+
+  let notifsChanged = false;
+  for (const n of state.notifications || []) {
+    if (String(n.actor_id) === uid && updated.displayName !== undefined) {
+      n.actor_name = updated.displayName;
+      notifsChanged = true;
+    }
+  }
+  if (notifsChanged) emit('notifications:changed');
 }
 
 function showChatPlaceholder() {
@@ -160,9 +275,11 @@ async function onSignedIn() {
     // Non-fatal, retried automatically
   });
 
-  // Fast background sync of chats, unread badges, and profile settings
+  // Fast background sync of chats, friends, message requests, unread badges, and profile settings
   Promise.allSettled([
     loadConversations(),
+    loadFriendsData(),
+    loadMessageRequests(),
     loadProfileSettings().then(() => applyActiveWallpaper()),
     refreshUnread()
   ]);
@@ -197,7 +314,13 @@ function wireChrome() {
   document.getElementById('drawer-calls')?.addEventListener('click', () => { closeDrawer(); toast('Open a conversation to start a call'); });
   document.getElementById('drawer-saved')?.addEventListener('click', () => { closeDrawer(); openSavedMessages(); });
   document.getElementById('drawer-install')?.addEventListener('click', () => { closeDrawer(); promptInstall(); });
-  drawer?.querySelectorAll('[data-drawer-tab]').forEach((button) => button.addEventListener('click', () => { closeDrawer(); showTab(button.dataset.drawerTab); }));
+  drawer?.querySelectorAll('[data-drawer-tab]').forEach((button) => button.addEventListener('click', () => {
+    closeDrawer();
+    const tab = button.dataset.drawerTab;
+    if (tab === 'friend-requests') openFriendsScreen('incoming');
+    else if (tab === 'message-requests') openMessageRequestsScreen('incoming');
+    else showTab(tab);
+  }));
   document.getElementById('header-updates-btn')?.addEventListener('click', () => showTab('posts'));
   document.getElementById('posts-back-btn')?.addEventListener('click', () => showTab('chats'));
   const chatsScreen = document.getElementById('screen-chats');
@@ -282,12 +405,24 @@ function wireChrome() {
 }
 
 function wireEvents() {
-  on('tab:show', () => updateLayout());
+  on('tab:show', (name) => {
+    if (name && SCREENS[name] && (name !== currentTab || !$(SCREENS[name])?.classList.contains('active'))) {
+      showTab(name);
+      return;
+    }
+    updateLayout();
+  });
   on('pwa:install', () => promptInstall());
   on('auth:signed-in', onSignedIn);
   on('auth:expired', () => { disconnectSocket(); forceLogout('Your session expired - please log in again.'); });
   on('auth:logout', () => { disconnectSocket(); logout(); });
-  on('me:updated', () => { renderMeHeader(); renderProfile(); emit('conversations:changed'); });
+  on('me:updated', (user) => {
+    renderMeHeader();
+    renderProfile();
+    emit('conversations:changed');
+    if (user && user.id) applyUserProfileUpdate(user);
+  });
+  on('user:profile-updated', applyUserProfileUpdate);
   on('data:refresh-conversations', () => loadConversations());
   on('notification:open-chat', async ({ conversationId }) => {
     try {
@@ -295,13 +430,22 @@ function wireEvents() {
       const conv = state.conversations.find((item) => String(item.id) === String(conversationId));
       if (!conv) return toast('Chat is no longer available');
       closeSheet();
+      showTab('chats');
       emit('chat:open', conv);
     } catch { toast('Could not open that chat'); }
+  });
+  on('notification:open-friend-requests', () => {
+    closeSheet();
+    openFriendsScreen('incoming');
+  });
+  on('notification:open-message-requests', () => {
+    closeSheet();
+    openMessageRequestsScreen('incoming');
   });
   on('admin:open', () => openAdminPanel());
   on('admin:open-panel', () => openAdminPanel());
   on('chat:open', (conv) => {
-    showTab(currentTab);
+    showTab(currentTab === 'message-requests' ? 'chats' : currentTab);
     history.pushState({ app: true, tab: currentTab, chat: true }, '', `#${currentTab}/chat`);
     openConversation(conv);
   });
@@ -370,6 +514,8 @@ async function boot() {
   initSettings();
   initAdmin();
   initNotifications();
+  initFriends();
+  initMessageRequests();
   initCalls();
 
   // If we already have a cached profile, display UI IMMEDIATELY (0ms boot)

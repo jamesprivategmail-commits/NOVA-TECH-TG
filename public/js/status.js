@@ -28,6 +28,9 @@ export function initStatus() {
   els.newBtn?.addEventListener('click', openNewStatusSheet);
   on('status:changed', () => renderStatus());
   on('status:refresh', () => loadStatuses());
+  on('friend:accepted', () => loadStatuses());
+  on('friend:removed', () => loadStatuses());
+  on('me:updated', () => renderStatus());
   on('conversations:changed', () => { renderChannels(); });
   on('tab:show', (name) => {
     if (name === 'status') {
@@ -86,7 +89,7 @@ function renderStatus() {
     els.list.innerHTML = emptyState({
       iconName: 'camera-plus',
       title: 'No status updates',
-      subtitle: 'Statuses from you and your contacts appear here. Statuses automatically delete permanently after 24 hours.',
+      subtitle: 'Statuses from you and your accepted friends appear here. Statuses automatically delete permanently after 24 hours.',
       actionLabel: 'Add status',
       actionId: 'empty-add-status'
     });
@@ -781,6 +784,11 @@ async function replyToStatus(status, text, media = null) {
     });
     closeViewer();
   } catch (err) {
+    if (err instanceof ApiError && err.data?.requiresMessageRequest && err.data?.targetUser) {
+      closeViewer();
+      emit('message-request:compose', { targetUser: err.data.targetUser, initialText: value });
+      return;
+    }
     toast(err instanceof ApiError ? err.message : 'Could not send reply');
   }
 }

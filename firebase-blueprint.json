@@ -15,6 +15,7 @@
         "isVerified": { "type": "boolean", "description": "Whether the user has a verified checkmark" },
         "isBanned": { "type": "boolean", "description": "Whether the user account is banned" },
         "banReason": { "type": "string", "description": "Reason for banning if applicable" },
+        "friends": { "type": "array", "description": "Array of mutually accepted friend user IDs" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Account creation timestamp" },
         "lastSeen": { "type": "string", "format": "date-time", "description": "Last seen active timestamp" }
       },
@@ -153,6 +154,8 @@
         "mimeType": { "type": "string", "description": "MIME type" },
         "size": { "type": "number", "description": "Size in bytes" },
         "userId": { "type": "string", "description": "Uploader user ID" },
+        "visibility": { "type": "string", "description": "Access level: public | friends" },
+        "resourceType": { "type": "string", "description": "Resource type tag e.g. status | message_request" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Upload timestamp" }
       },
       "required": ["id", "filename", "mimeType", "size", "createdAt"]
@@ -168,6 +171,37 @@
         "data": { "type": "string", "description": "Base64 data segment" }
       },
       "required": ["fileId", "index", "totalChunks", "data"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Friend request between two users",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique friend request ID" },
+        "sender_id": { "type": "string", "description": "Sender user ID" },
+        "recipient_id": { "type": "string", "description": "Recipient user ID" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"], "description": "Request status" },
+        "created_at": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
+        "updated_at": { "type": "string", "format": "date-time", "description": "Last update timestamp" }
+      },
+      "required": ["id", "sender_id", "recipient_id", "status", "created_at"]
+    },
+    "MessageRequest": {
+      "title": "MessageRequest",
+      "description": "Message request from a non-friend user",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique message request ID" },
+        "sender_id": { "type": "string", "description": "Sender user ID" },
+        "recipient_id": { "type": "string", "description": "Recipient user ID" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"], "description": "Request status" },
+        "preview": { "type": "string", "description": "Message preview text" },
+        "messages": { "type": "array", "description": "Pending request messages" },
+        "conversation_id": { "type": "string", "description": "Accepted DM conversation ID if accepted" },
+        "created_at": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
+        "updated_at": { "type": "string", "format": "date-time", "description": "Last update timestamp" }
+      },
+      "required": ["id", "sender_id", "recipient_id", "status", "created_at"]
     }
   },
   "firestore": {
@@ -210,6 +244,14 @@
     "/storage_chunks/{chunkId}": {
       "schema": "StorageChunk",
       "description": "Chunked storage binary segments for videos and large media"
+    },
+    "/friend_requests/{requestId}": {
+      "schema": "FriendRequest",
+      "description": "Friend requests between users"
+    },
+    "/message_requests/{requestId}": {
+      "schema": "MessageRequest",
+      "description": "Incoming and outgoing message requests from non-friends"
     }
   }
 }

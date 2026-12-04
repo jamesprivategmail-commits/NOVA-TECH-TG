@@ -1435,3 +1435,247 @@ body.theme-light .message:not(.own) .bubble {
   stroke: #ffffff !important;
   fill: none !important;
 }
+
+/* ==========================================================================
+   FRIENDS REQUESTS, MESSAGE REQUESTS & FRIENDS COUNT UI
+   ========================================================================== */
+.drawer-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent, var(--red));
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.req-subtabs {
+  display: flex;
+  gap: 6px;
+  padding: 8px 14px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.req-subtabs button {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface2);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.req-subtabs button.active {
+  background: var(--accent, var(--red));
+  color: #ffffff;
+  border-color: transparent;
+}
+.req-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  color: inherit;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.request-quick-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 14px 8px;
+}
+.request-strip-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: var(--surface2);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.request-strip-pill:hover {
+  background: var(--surface3);
+}
+.request-strip-pill .icon {
+  width: 15px;
+  height: 15px;
+  color: var(--accent, var(--red));
+}
+.request-strip-pill b {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent, var(--red));
+  color: #ffffff;
+  font-size: 11px;
+}
+
+.request-card {
+  margin: 10px 14px 0;
+  padding: 12px;
+  background: var(--surface2);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.request-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.request-card-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+.request-card-meta {
+  min-width: 0;
+  flex: 1;
+}
+.request-card-name {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.request-card-sub {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.request-card-bio {
+  font-size: 12px;
+  color: var(--dim);
+  margin-top: 2px;
+}
+.request-card-msg-preview {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.request-card-msg-text {
+  font-size: 13.5px;
+  color: var(--text);
+  line-height: 1.4;
+  word-break: break-word;
+}
+.req-msg-media {
+  width: 46px;
+  height: 46px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.request-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.req-status-pill {
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--surface3);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.request-target-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface2);
+  border: 1px solid var(--line);
+}
+
+.discover-profile-trigger {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+.discover-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.profile-friends-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 5px 12px;
+  border-radius: 10px;
+  background: var(--surface2);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.profile-friends-pill.readonly {
+  cursor: default;
+}
+.profile-friends-pill .icon {
+  width: 15px;
+  height: 15px;
+  color: var(--accent, var(--red));
+}
+
+.btn-danger-ghost {
+  background: rgba(255, 59, 69, 0.12);
+  color: var(--danger, #ff453a);
+  border: 1px solid rgba(255, 59, 69, 0.28);
+}
+.btn-danger-ghost:hover {
+  background: rgba(255, 59, 69, 0.22);
+}
+

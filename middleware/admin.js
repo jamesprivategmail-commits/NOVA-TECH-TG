@@ -1,7 +1,5 @@
-// Owner/admin access is controlled entirely via the ADMIN_NOVA_IDS environment variable.
-// Set it in Railway (or your .env) as a comma-separated list of DARK CHAT IDs, e.g.:
-//   ADMIN_NOVA_IDS=NOVA-401022
-// Anyone whose account has one of these DARK CHAT IDs gets admin powers. No database flag needed.
+// Owner/admin access is controlled via the ADMIN_NOVA_IDS environment variable
+// or the user's is_admin database flag.
 
 function normalizeId(id) {
   return String(id || '').trim().toUpperCase().replace(/[\s-]/g, '');
@@ -12,13 +10,14 @@ function getAdminIds() {
     .split(',')
     .map(s => s.trim().toUpperCase())
     .filter(Boolean);
-  const defaultAdmins = ['+44 7700 900123', '+447700900123', '+1-999-234-8321'];
-  return Array.from(new Set([...envIds, ...defaultAdmins]));
+  return Array.from(new Set(envIds));
 }
 
-function isAdminNovaId(novaId) {
+function isAdminNovaId(novaId, user = null) {
+  if (user && user.is_admin === true) return true;
   if (!novaId) return false;
   const adminIds = getAdminIds();
+  if (!adminIds.length) return false;
   const clean = String(novaId).trim().toUpperCase();
   const normalized = normalizeId(novaId);
   return adminIds.some(adminId => {
@@ -28,7 +27,8 @@ function isAdminNovaId(novaId) {
 }
 
 function requireAdmin(req, res, next) {
-  if (!req.user || !isAdminNovaId(req.user.novaId)) {
+  const user = req.authUser || null;
+  if (!req.user || !isAdminNovaId(user?.nova_id || req.user.novaId, user)) {
     return res.status(403).json({ error: 'Admin access only' });
   }
   next();

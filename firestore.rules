@@ -45,6 +45,14 @@ service cloud.firestore {
       allow read, write: if isSignedIn();
     }
 
+    match /friend_requests/{requestId} {
+      allow read, write: if isSignedIn();
+    }
+
+    match /message_requests/{requestId} {
+      allow read, write: if isSignedIn();
+    }
+
     match /system/{docId} {
       allow read, write: if isSignedIn();
     }

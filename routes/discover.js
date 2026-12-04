@@ -1,5 +1,6 @@
 const express = require('express');
-const { getAllUsers, getUserCount, getAllChannels } = require('../db/firebase');
+const { getAllUsers, getUserCount, getAllChannels, getUserById, isBlockedEitherWay, findDmBetween } = require('../db/firebase');
+const cacheStore = require('../db/cacheStore');
 const { requireAuth } = require('../middleware/auth');
 
 const router = express.Router();
@@ -8,13 +9,41 @@ router.use(requireAuth);
 router.get('/users', async (req, res) => {
   try {
     const search = String(req.query.search || '').trim();
-    const [users, totalUsers] = await Promise.all([
+    const uid = String(req.user.id);
+    const [users, totalUsers, me] = await Promise.all([
       getAllUsers(search, 100),
-      getUserCount()
+      getUserCount(),
+      getUserById(uid)
     ]);
-    res.json({ totalUsers, users: users
-      .filter(user => String(user.id) !== String(req.user.id) && !user.is_banned && !user.is_system)
-      .map(user => ({
+    const myFriends = new Set((me?.friends || []).map(String));
+    const allReqs = cacheStore.getAllFriendRequests();
+    const incomingMap = new Map();
+    const outgoingMap = new Map();
+    for (const r of allReqs) {
+      if (r.status !== 'pending') continue;
+      if (String(r.recipient_id) === uid) incomingMap.set(String(r.sender_id), r.id);
+      if (String(r.sender_id) === uid) outgoingMap.set(String(r.recipient_id), r.id);
+    }
+
+    const mapped = [];
+    for (const user of users) {
+      const tid = String(user.id);
+      if (tid === uid || user.is_banned || user.is_system) continue;
+      if (isBlockedEitherWay(me, user)) continue;
+      const isFriend = myFriends.has(tid) && (user.friends || []).map(String).includes(uid);
+      const incomingId = incomingMap.get(tid) || null;
+      const outgoingId = outgoingMap.get(tid) || null;
+      let friendshipStatus = 'none';
+      if (isFriend) friendshipStatus = 'friends';
+      else if (incomingId) friendshipStatus = 'incoming_pending';
+      else if (outgoingId) friendshipStatus = 'outgoing_pending';
+
+      const existingDm = isFriend ? null : await findDmBetween(uid, tid);
+      const whoCanMessage = user.privacy_settings?.whoCanMessage || 'everyone';
+      const canMessageDirectly = isFriend || Boolean(existingDm);
+      const requiresMessageRequest = !canMessageDirectly && whoCanMessage === 'everyone';
+
+      mapped.push({
         id: user.id,
         novaId: user.nova_id,
         displayName: user.display_name || 'DARK CHAT User',
@@ -22,8 +51,18 @@ router.get('/users', async (req, res) => {
         avatarColor: user.avatar_color || '#18181a',
         avatarUrl: user.avatar_url || null,
         isVerified: Boolean(user.is_verified),
-        lastSeen: user.last_seen || null
-      })) });
+        lastSeen: user.last_seen || null,
+        isFriend,
+        friendshipStatus,
+        friendRequestId: incomingId || outgoingId || null,
+        incomingRequestId: incomingId,
+        outgoingRequestId: outgoingId,
+        canMessageDirectly,
+        requiresMessageRequest
+      });
+    }
+
+    res.json({ totalUsers, users: mapped });
   } catch (err) {
     console.error('Discover users error:', err);
     res.status(500).json({ error: 'Failed to load Discover users' });

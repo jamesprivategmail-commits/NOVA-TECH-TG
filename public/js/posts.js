@@ -36,6 +36,13 @@ export function initPosts() {
     updateComposerAvatar();
     renderPosts();
   });
+  on('posts:updated', () => {
+    renderPosts();
+    if (currentDetailPostId && isPostDetailOpen()) {
+      const updated = state.posts?.find((p) => String(p.id) === String(currentDetailPostId));
+      if (updated) renderPostDetailView(updated);
+    }
+  });
 }
 
 function updateComposerAvatar() {

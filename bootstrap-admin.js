@@ -2,8 +2,13 @@ require('dotenv').config();
 const bcrypt = require('bcryptjs');
 const { getUserByNovaId, createUser, updateUser, ensureInit } = require('./db/firebase');
 
-const ADMIN_ID = '+44 7700 900123';
-const PASSWORD = process.env.NEW_ADMIN_PASSWORD || 'DarkChatAdmin2026!';
+const ADMIN_ID = (process.env.ADMIN_NOVA_ID || '').trim().toUpperCase();
+const PASSWORD = process.env.ADMIN_PASSWORD || process.env.NEW_ADMIN_PASSWORD || '';
+
+if (!ADMIN_ID || !PASSWORD) {
+  console.error('Missing ADMIN_NOVA_ID or ADMIN_PASSWORD environment variables.');
+  process.exit(1);
+}
 
 (async () => {
   await ensureInit();
@@ -13,18 +18,20 @@ const PASSWORD = process.env.NEW_ADMIN_PASSWORD || 'DarkChatAdmin2026!';
     await updateUser(existing.id, {
       password_hash: hash,
       is_banned: false,
-      is_verified: true
+      is_verified: true,
+      is_admin: true
     });
-    console.log('Firebase Admin credentials updated for', ADMIN_ID);
+    console.log('Admin credentials updated for', ADMIN_ID);
   } else {
     await createUser({
       novaId: ADMIN_ID,
-      displayName: 'DARK CHAT Admin',
+      displayName: process.env.ADMIN_DISPLAY_NAME || 'Administrator',
       passwordHash: hash,
       avatarColor: '#ff3131',
-      isVerified: true
+      isVerified: true,
+      isAdmin: true
     });
-    console.log('Firebase Admin account created for', ADMIN_ID);
+    console.log('Admin account created for', ADMIN_ID);
   }
   process.exit(0);
 })().catch(err => {

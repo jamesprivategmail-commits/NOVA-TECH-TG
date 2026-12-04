@@ -1,8 +1,8 @@
-// profile.js - own profile screen and profile editing
-import { api } from './api.js';
+// profile.js - own profile screen, user profile sheet, and friendship controls
+import { api, ApiError } from './api.js';
 import { state, emit, on, saveCachedMe } from './state.js';
 import {
-  $, avatar, icon, escapeHtml, toast, openSheet, closeSheet, confirmSheet, setBusy, verifyBadge, fileToDataUrl, renderQrSvg
+  $, avatar, icon, escapeHtml, toast, openSheet, closeSheet, confirmSheet, setBusy, verifyBadge, fileToDataUrl
 } from './ui.js';
 import { openSettingsSheet } from './settings.js';
 import { postHtml, wirePostCards } from './posts.js';
@@ -10,6 +10,8 @@ import { postHtml, wirePostCards } from './posts.js';
 export function initProfile() {
   on('me:updated', () => renderProfile(true));
   on('settings:changed', () => renderProfile(true));
+  on('friends:changed', () => renderProfile(true));
+  on('profile:open-user', (userOrId) => openUserProfileSheet(userOrId));
   on('tab:show', (tab) => {
     if (tab === 'profile') {
       renderProfile();
@@ -147,7 +149,11 @@ export function renderProfile(force = false) {
   const content = $('#profile-content');
   if (!me || !content) return;
 
-  const meKey = `${me.id}_${me.displayName}_${me.avatarUrl || me.avatarData || ''}_${me.bio}_${me.isVerified}`;
+  const friendsCount = typeof me.friendsCount === 'number'
+    ? me.friendsCount
+    : (state.friendsData?.friendsCount ?? state.friendsData?.friends?.length ?? 0);
+
+  const meKey = `${me.id}_${me.displayName}_${me.avatarUrl || me.avatarData || ''}_${me.bio}_${me.isVerified}_${friendsCount}`;
   if (!force && content._renderedMeKey === meKey) {
     renderUserPosts();
     return;
@@ -171,7 +177,7 @@ export function renderProfile(force = false) {
       </div>
     </div>
 
-    <!-- 2. NORMAL LAYOUT FLOW: name, status, and 3 action buttons below image (no overlap) -->
+    <!-- 2. NORMAL LAYOUT FLOW: name, status, friends count, and 3 action buttons -->
     <div class="profile-body">
       <div class="profile-avatar-row">
         <div class="profile-photo-circle">
@@ -181,6 +187,10 @@ export function renderProfile(force = false) {
       <div class="profile-meta">
         <h1 class="profile-name">${escapeHtml(me.displayName || 'You')} ${verifyBadge(me.isVerified)}</h1>
         <div class="profile-online">online</div>
+        <button type="button" class="profile-friends-pill" id="profile-friends-pill" title="View Friends">
+          ${icon('users')}
+          <span><b>${friendsCount}</b> ${friendsCount === 1 ? 'Friend' : 'Friends'}</span>
+        </button>
         ${me.bio ? `<div class="profile-bio">${escapeHtml(me.bio)}</div>` : ''}
       </div>
 
@@ -214,6 +224,13 @@ export function renderProfile(force = false) {
         </div>
         <svg class="icon info-copy-icon"><use href="#i-link"></use></svg>
       </button>
+      <button type="button" class="profile-info-item-btn" id="profile-info-friends-btn" title="Manage Friends & Requests">
+        <div class="profile-info-item-left">
+          <b>${friendsCount} ${friendsCount === 1 ? 'Friend' : 'Friends'}</b>
+          <small>Visible only to you and your accepted friends</small>
+        </div>
+        <svg class="icon info-copy-icon"><use href="#i-users"></use></svg>
+      </button>
       ${me.bio ? `
       <div class="profile-info-item">
         <b>${escapeHtml(me.bio)}</b>
@@ -230,19 +247,19 @@ export function renderProfile(force = false) {
     <div class="profile-posts-list" id="profile-posts-list"></div>
   `;
 
-  // Wire up every single button to work cleanly
   content.querySelector('#profile-back')?.addEventListener('click', () => {
     emit('tab:show', 'chats');
   });
-
   content.querySelector('#profile-more')?.addEventListener('click', openProfileMoreMenu);
-
   content.querySelector('#profile-photo-action')?.addEventListener('click', triggerPhotoPicker);
-
   content.querySelector('#profile-edit-action')?.addEventListener('click', openEditProfileSheet);
-
   content.querySelector('#profile-settings-action')?.addEventListener('click', openSettingsSheet);
-
+  content.querySelector('#profile-friends-pill')?.addEventListener('click', () => {
+    emit('navigate:friend-requests', { tab: 'friends' });
+  });
+  content.querySelector('#profile-info-friends-btn')?.addEventListener('click', () => {
+    emit('navigate:friend-requests', { tab: 'friends' });
+  });
   content.querySelector('#profile-copy-id')?.addEventListener('click', async () => {
     const id = me.novaId || '';
     if (!id) return;
@@ -437,89 +454,260 @@ export async function openUserProfileSheet(userOrId) {
     </div>`,
     async onMount(sheet) {
       const container = sheet.querySelector('#user-profile-sheet-body');
-      try {
-        const res = await api.userProfile(userId);
-        user = res.user;
-      } catch {
-        if (!user) {
-          container.innerHTML = `<div class="muted">Could not load user details</div>`;
-          return;
-        }
-      }
-
-      const isFollowing = Boolean(user.isFollowing);
-      const acctType = user.accountType || 'personal';
-      const typeBadge = acctType === 'business' ? '<span class="chip" style="background:#202020;color:#fff;font-size:11px">Business 💼</span>'
-        : acctType === 'creator' ? '<span class="chip" style="background:#202020;color:#fff;font-size:11px">Creator ✨</span>'
-        : '';
-
-      container.innerHTML = `
-        <div class="center" style="margin-bottom:6px">
-          ${avatar({ displayName: user.displayName, avatarUrl: user.avatarUrl, avatarColor: user.avatarColor }, { size: 'lg' })}
-        </div>
-        <div style="font-size:19px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:6px">
-          ${escapeHtml(user.displayName || 'DARK CHAT User')} ${verifyBadge(user.isVerified)} ${typeBadge}
-        </div>
-        <button type="button" class="profile-id-badge" id="sheet-user-id" title="Tap to copy">
-          <span class="profile-id-label">DARK CHAT ID</span>
-          <span class="profile-id-value">${escapeHtml(user.novaId || '')}</span>
-        </button>
-        ${user.bio ? `<div class="muted" style="font-size:13.5px;max-width:320px;margin:0 auto">${escapeHtml(user.bio)}</div>` : ''}
-        <div class="row" style="justify-content:center;gap:8px;margin-top:10px;width:100%">
-          <button class="btn ${isFollowing ? 'btn-ghost' : 'btn-primary'} grow" id="sheet-follow-btn">
-            ${isFollowing ? 'Following' : `${icon('user-plus')} Follow`}
-          </button>
-          <button class="btn btn-primary grow" id="sheet-msg-btn">
-            ${icon('message')} Message
-          </button>
-        </div>
-      `;
-
-      sheet.querySelector('#sheet-user-id')?.addEventListener('click', () => {
-        if (!user.novaId) return;
+      const loadAndRender = async () => {
         try {
-          navigator.clipboard.writeText(user.novaId);
-          toast('Copied DARK CHAT ID to clipboard', 'success');
+          const res = await api.userProfile(userId);
+          user = res.user;
         } catch {
-          toast(user.novaId);
+          if (!user) {
+            container.innerHTML = `<div class="muted">Could not load user details</div>`;
+            return;
+          }
         }
-      });
 
-      sheet.querySelector('#sheet-follow-btn')?.addEventListener('click', async (e) => {
-        const btn = e.currentTarget;
-        btn.disabled = true;
-        try {
-          const res = await api.followUser(user.id);
-          user.isFollowing = res.following;
-          btn.className = `btn ${res.following ? 'btn-ghost' : 'btn-primary'} grow`;
-          btn.innerHTML = res.following ? 'Following' : `${icon('user-plus')} Follow`;
-          toast(res.following ? `Following ${user.displayName || 'user'}` : `Unfollowed ${user.displayName || 'user'}`);
-          emit('following:changed', { userId: user.id, isFollowing: res.following });
-        } catch (err) {
-          toast(err.message || 'Could not update follow');
-        } finally {
-          btn.disabled = false;
-        }
-      });
+        const isFollowing = Boolean(user.isFollowing);
+        const acctType = user.accountType || 'personal';
+        const typeBadge = acctType === 'business' ? '<span class="chip" style="background:#202020;color:#fff;font-size:11px">Business</span>'
+          : acctType === 'creator' ? '<span class="chip" style="background:#202020;color:#fff;font-size:11px">Creator</span>'
+          : '';
 
-      sheet.querySelector('#sheet-msg-btn')?.addEventListener('click', async (e) => {
-        const btn = e.currentTarget;
-        btn.disabled = true;
-        try {
-          const dmRes = await api.createDm(user.novaId);
-          const convRes = await api.conversations();
-          state.conversations = convRes.conversations || [];
-          emit('conversations:changed');
-          closeSheet();
-          const conv = state.conversations.find((c) => c.id === dmRes.conversationId);
-          if (conv) emit('chat:open', conv);
-          else toast('Chat opened');
-        } catch (err) {
-          toast(err.message || 'Could not start chat');
-        } finally {
-          btn.disabled = false;
+        // Strict Friends Count Privacy: only display friendsCount when backend authorizes canSeeFriendsCount
+        const friendsPill = user.canSeeFriendsCount && typeof user.friendsCount === 'number'
+          ? `<div class="profile-friends-pill readonly">${icon('users')} <span><b>${user.friendsCount}</b> ${user.friendsCount === 1 ? 'Friend' : 'Friends'}</span></div>`
+          : '';
+
+        let friendBtnHtml = '';
+        if (!user.isBlocked) {
+          if (user.friendshipStatus === 'friends') {
+            friendBtnHtml = `<button type="button" class="btn btn-ghost grow" id="sheet-unfriend-btn">${icon('user-minus')} Friends · Remove</button>`;
+          } else if (user.friendshipStatus === 'incoming_pending') {
+            friendBtnHtml = `
+              <button type="button" class="btn btn-primary grow" id="sheet-accept-fr-btn">${icon('check')} Accept Friend</button>
+              <button type="button" class="btn btn-ghost" id="sheet-decline-fr-btn">Decline</button>
+            `;
+          } else if (user.friendshipStatus === 'outgoing_pending') {
+            friendBtnHtml = `<button type="button" class="btn btn-ghost grow" id="sheet-cancel-fr-btn">Cancel Friend Request</button>`;
+          } else {
+            friendBtnHtml = `<button type="button" class="btn btn-primary grow" id="sheet-add-fr-btn">${icon('user-plus')} Add Friend</button>`;
+          }
         }
-      });
+
+        let msgBtnHtml = '';
+        if (user.isBlocked) {
+          msgBtnHtml = `<button type="button" class="btn btn-ghost grow" disabled>${icon('ban')} Blocked</button>`;
+        } else if (user.canMessageDirectly) {
+          msgBtnHtml = `<button type="button" class="btn btn-primary grow" id="sheet-msg-btn">${icon('message')} Message</button>`;
+        } else if (user.requiresMessageRequest) {
+          msgBtnHtml = `<button type="button" class="btn btn-primary grow" id="sheet-msg-btn">${icon('send')} Message Request</button>`;
+        } else {
+          msgBtnHtml = `<button type="button" class="btn btn-ghost grow" id="sheet-msg-restricted" disabled>${icon('lock')} Messaging Restricted</button>`;
+        }
+
+        const blockBtnHtml = user.isBlockedByMe
+          ? `<button type="button" class="btn btn-ghost btn-block" id="sheet-unblock-btn">Unblock User</button>`
+          : `<button type="button" class="btn btn-danger-ghost btn-block" id="sheet-block-btn">${icon('ban')} Block User</button>`;
+
+        container.innerHTML = `
+          <div class="center" style="margin-bottom:6px">
+            ${avatar({ displayName: user.displayName, avatarUrl: user.avatarUrl, avatarColor: user.avatarColor }, { size: 'lg' })}
+          </div>
+          <div style="font-size:19px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:6px">
+            ${escapeHtml(user.displayName || 'DARK CHAT User')} ${verifyBadge(user.isVerified)} ${typeBadge}
+          </div>
+          <button type="button" class="profile-id-badge" id="sheet-user-id" title="Tap to copy">
+            <span class="profile-id-label">DARK CHAT ID</span>
+            <span class="profile-id-value">${escapeHtml(user.novaId || '')}</span>
+          </button>
+          ${friendsPill}
+          ${user.bio ? `<div class="muted" style="font-size:13.5px;max-width:320px;margin:0 auto">${escapeHtml(user.bio)}</div>` : ''}
+          <div class="row" style="justify-content:center;gap:8px;margin-top:10px;width:100%;flex-wrap:wrap">
+            ${friendBtnHtml}
+            ${msgBtnHtml}
+          </div>
+          <div class="row" style="justify-content:center;gap:8px;width:100%">
+            <button type="button" class="btn ${isFollowing ? 'btn-ghost' : 'btn-ghost'} grow" id="sheet-follow-btn">
+              ${isFollowing ? 'Following Updates' : `${icon('user-plus')} Follow Updates`}
+            </button>
+          </div>
+          <div style="width:100%;margin-top:4px">${blockBtnHtml}</div>
+        `;
+
+        container.querySelector('#sheet-user-id')?.addEventListener('click', () => {
+          if (!user.novaId) return;
+          try {
+            navigator.clipboard.writeText(user.novaId);
+            toast('Copied DARK CHAT ID to clipboard', 'success');
+          } catch {
+            toast(user.novaId);
+          }
+        });
+
+        container.querySelector('#sheet-add-fr-btn')?.addEventListener('click', async (e) => {
+          const btn = e.currentTarget;
+          setBusy(btn, true, 'Sending...');
+          try {
+            await api.sendFriendRequest({ targetUserId: user.id });
+            toast('Friend request sent!', 'success');
+            emit('friends:refresh');
+            await loadAndRender();
+          } catch (err) {
+            toast(err.message || 'Could not send friend request');
+            setBusy(btn, false);
+          }
+        });
+
+        container.querySelector('#sheet-cancel-fr-btn')?.addEventListener('click', async (e) => {
+          const btn = e.currentTarget;
+          setBusy(btn, true, 'Cancelling...');
+          try {
+            await api.cancelFriendRequest(user.outgoingRequestId);
+            toast('Friend request cancelled');
+            emit('friends:refresh');
+            await loadAndRender();
+          } catch (err) {
+            toast(err.message || 'Could not cancel request');
+            setBusy(btn, false);
+          }
+        });
+
+        container.querySelector('#sheet-accept-fr-btn')?.addEventListener('click', async (e) => {
+          const btn = e.currentTarget;
+          setBusy(btn, true, 'Accepting...');
+          try {
+            const res = await api.acceptFriendRequest(user.incomingRequestId);
+            if (state.me && typeof res.friendsCount === 'number') {
+              state.me.friendsCount = res.friendsCount;
+              emit('me:updated', state.me);
+            }
+            toast('Friend request accepted!', 'success');
+            emit('friends:refresh');
+            emit('status:refresh');
+            await loadAndRender();
+          } catch (err) {
+            toast(err.message || 'Could not accept friend request');
+            setBusy(btn, false);
+          }
+        });
+
+        container.querySelector('#sheet-decline-fr-btn')?.addEventListener('click', async (e) => {
+          const btn = e.currentTarget;
+          setBusy(btn, true, '...');
+          try {
+            await api.declineFriendRequest(user.incomingRequestId);
+            toast('Friend request declined');
+            emit('friends:refresh');
+            await loadAndRender();
+          } catch (err) {
+            toast(err.message || 'Could not decline friend request');
+            setBusy(btn, false);
+          }
+        });
+
+        container.querySelector('#sheet-unfriend-btn')?.addEventListener('click', async (e) => {
+          const ok = await confirmSheet({
+            title: 'Remove friend',
+            message: `Remove ${user.displayName || 'this user'} from your friends? They will immediately lose access to your status updates and friends count.`,
+            confirmText: 'Remove Friend',
+            danger: true
+          });
+          if (!ok) {
+            openUserProfileSheet(user.id);
+            return;
+          }
+          try {
+            const res = await api.removeFriend(user.id);
+            if (state.me && typeof res.userFriendsCount === 'number') {
+              state.me.friendsCount = res.userFriendsCount;
+              emit('me:updated', state.me);
+            }
+            toast('Friend removed');
+            emit('friends:refresh');
+            emit('status:refresh');
+            openUserProfileSheet(user.id);
+          } catch (err) {
+            toast(err.message || 'Could not remove friend');
+          }
+        });
+
+        container.querySelector('#sheet-follow-btn')?.addEventListener('click', async (e) => {
+          const btn = e.currentTarget;
+          btn.disabled = true;
+          try {
+            const res = await api.followUser(user.id);
+            user.isFollowing = res.following;
+            btn.innerHTML = res.following ? 'Following Updates' : `${icon('user-plus')} Follow Updates`;
+            toast(res.following ? `Following ${user.displayName || 'user'}` : `Unfollowed ${user.displayName || 'user'}`);
+            emit('following:changed', { userId: user.id, isFollowing: res.following });
+          } catch (err) {
+            toast(err.message || 'Could not update follow');
+          } finally {
+            btn.disabled = false;
+          }
+        });
+
+        container.querySelector('#sheet-msg-btn')?.addEventListener('click', async (e) => {
+          if (user.requiresMessageRequest && !user.canMessageDirectly) {
+            closeSheet();
+            emit('message-request:compose', { targetUser: user });
+            return;
+          }
+          const btn = e.currentTarget;
+          btn.disabled = true;
+          try {
+            const dmRes = await api.createDm(user.novaId);
+            const convRes = await api.conversations();
+            state.conversations = convRes.conversations || [];
+            emit('conversations:changed');
+            closeSheet();
+            const conv = state.conversations.find((c) => c.id === dmRes.conversationId);
+            if (conv) emit('chat:open', conv);
+            else toast('Chat opened');
+          } catch (err) {
+            if (err instanceof ApiError && err.data?.requiresMessageRequest) {
+              closeSheet();
+              emit('message-request:compose', { targetUser: err.data.targetUser || user });
+            } else {
+              toast(err.message || 'Could not start chat');
+            }
+          } finally {
+            btn.disabled = false;
+          }
+        });
+
+        container.querySelector('#sheet-block-btn')?.addEventListener('click', async () => {
+          const ok = await confirmSheet({
+            title: 'Block user',
+            message: `Block ${user.displayName || 'this user'}? They will not be able to message you or send friend requests.`,
+            confirmText: 'Block',
+            danger: true
+          });
+          if (!ok) return;
+          try {
+            await api.block({ userId: user.id });
+            state.settings.blockedUserIds = Array.from(new Set([...(state.settings.blockedUserIds || []), user.id]));
+            emit('friends:refresh');
+            emit('status:refresh');
+            toast('User blocked', 'success');
+          } catch (err) {
+            toast(err.message || 'Could not block user');
+          }
+        });
+
+        container.querySelector('#sheet-unblock-btn')?.addEventListener('click', async () => {
+          try {
+            await api.unblock(user.id);
+            state.settings.blockedUserIds = (state.settings.blockedUserIds || []).filter((id) => String(id) !== String(user.id));
+            emit('friends:refresh');
+            toast('User unblocked', 'success');
+            await loadAndRender();
+          } catch (err) {
+            toast(err.message || 'Could not unblock user');
+          }
+        });
+      };
+
+      await loadAndRender();
     }
   });
 }
+

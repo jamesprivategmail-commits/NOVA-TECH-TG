@@ -27,7 +27,7 @@ function publicUser(u) {
     isVerified: !!u.is_verified,
     isBanned: !!u.is_banned,
     banReason: u.ban_reason,
-    isAdmin: isAdminNovaId(u.nova_id),
+    isAdmin: isAdminNovaId(u.nova_id, u),
     createdAt: u.created_at,
     lastSeen: u.last_seen
   };

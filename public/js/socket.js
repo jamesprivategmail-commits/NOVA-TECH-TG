@@ -61,10 +61,21 @@ export function connectSocket() {
     socket.on('call:group:ended', (payload) => emit('call:group:ended', payload));
     socket.on('call:group:active-updated', (payload) => emit('call:group:active-updated', payload));
     socket.on('status:feed-updated', () => emit('status:refresh'));
+    socket.on('friend:request', (payload) => emit('friend:request', payload));
+    socket.on('friend:accepted', (payload) => emit('friend:accepted', payload));
+    socket.on('friend:declined', (payload) => emit('friend:declined', payload));
+    socket.on('friend:cancelled', (payload) => emit('friend:cancelled', payload));
+    socket.on('friend:removed', (payload) => emit('friend:removed', payload));
+    socket.on('friend:updated', (payload) => emit('friend:updated', payload));
+    socket.on('message_request:new', (payload) => emit('message_request:new', payload));
+    socket.on('message_request:accepted', (payload) => emit('message_request:accepted', payload));
+    socket.on('message_request:updated', (payload) => emit('message_request:updated', payload));
     socket.on('user:profile-updated', (payload) => {
-      if (payload?.user && state.me && String(payload.user.id) === String(state.me.id)) {
+      if (!payload?.user) return;
+      if (state.me && String(payload.user.id) === String(state.me.id)) {
         emit('me:updated', payload.user);
       }
+      emit('user:profile-updated', payload.user);
     });
 
     return socket;

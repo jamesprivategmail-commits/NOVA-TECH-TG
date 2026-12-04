@@ -6,7 +6,8 @@ const { initializeApp, getApps } = require('firebase/app');
 const {
   getAuth,
   signInWithEmailAndPassword,
-  createUserWithEmailAndPassword
+  createUserWithEmailAndPassword,
+  signInAnonymously
 } = require('firebase/auth');
 const {
   getFirestore,
@@ -89,15 +90,19 @@ async function ensureInit() {
         console.warn('Firebase Storage init notice:', e.message);
       }
 
-      const email = 'service-backend@darkchat.internal';
-      const password = 'DarkChatSecure2026!';
+      const email = process.env.FIREBASE_SERVICE_EMAIL || '';
+      const password = process.env.FIREBASE_SERVICE_PASSWORD || '';
       try {
-        await signInWithEmailAndPassword(firebaseAuth, email, password);
+        if (email && password) {
+          await signInWithEmailAndPassword(firebaseAuth, email, password);
+        } else {
+          await signInAnonymously(firebaseAuth);
+        }
       } catch (e) {
-        if (e.code === 'auth/user-not-found' || e.code === 'auth/invalid-credential') {
+        if (email && password && (e.code === 'auth/user-not-found' || e.code === 'auth/invalid-credential')) {
           try {
             await createUserWithEmailAndPassword(firebaseAuth, email, password);
-          } catch (createErr) {
+          } catch {
             // ignore
           }
         }
@@ -130,22 +135,14 @@ async function syncRecentFromFirestore() {
         // Do not overwrite local user profile with missing remote fields or older data
         const existing = cacheStore.getUserById(u.id);
         if (existing) {
-          // If existing is newer or has customized fields, preserve them so local edits persist
           const isExistingNewer = new Date(existing.updated_at || 0) >= new Date(u.updated_at || 0);
           const base = isExistingNewer ? { ...u, ...existing } : { ...existing, ...u };
           const merged = { ...base };
           if (existing.display_name && (isExistingNewer || !u.display_name)) merged.display_name = existing.display_name;
           if (existing.bio !== undefined && (isExistingNewer || u.bio === undefined)) merged.bio = existing.bio;
           if (existing.avatar_url && (isExistingNewer || !u.avatar_url)) merged.avatar_url = existing.avatar_url;
-          if (existing.nova_id === '+44 7700 900123' || existing.nova_id === '+1-999-234-8321' || u.id === 'u_1789899726676_828027') {
-            merged.nova_id = '+44 7700 900123';
-            if (existing.password_hash) merged.password_hash = existing.password_hash;
-          }
           cacheStore.setUser(merged);
         } else {
-          if (u.id === 'u_1789899726676_828027' && u.nova_id === '+1-999-234-8321') {
-            u.nova_id = '+44 7700 900123';
-          }
           cacheStore.setUser(u);
         }
       }
@@ -197,12 +194,36 @@ async function syncRecentFromFirestore() {
     handleFirestoreError(err, OperationType.LIST, 'statuses');
   }
 
+  try {
+    const frSnap = await getDocs(query(collection(firestoreDb, 'friend_requests'), limit(300)));
+    for (const d of frSnap.docs) {
+      const fr = d.data();
+      if (fr && fr.id && !cacheStore.getFriendRequestById(fr.id)) {
+        cacheStore.setFriendRequest(fr);
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'friend_requests');
+  }
+
+  try {
+    const mrSnap = await getDocs(query(collection(firestoreDb, 'message_requests'), limit(300)));
+    for (const d of mrSnap.docs) {
+      const mr = d.data();
+      if (mr && mr.id && !cacheStore.getMessageRequestById(mr.id)) {
+        cacheStore.setMessageRequest(mr);
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'message_requests');
+  }
+
   // Run immediate cleanup of any other expired statuses in cache
   cleanupExpiredStatuses();
 }
 
 // ---------------- STORAGE SERVICE ----------------
-async function uploadToStorage({ data, mimeType = 'image/jpeg', filename = 'upload.bin', userId = null }) {
+async function uploadToStorage({ data, mimeType = 'image/jpeg', filename = 'upload.bin', userId = null, visibility = 'public', resourceType = null }) {
   await ensureInit();
   const fileId = 'file_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex');
 
@@ -228,7 +249,9 @@ async function uploadToStorage({ data, mimeType = 'image/jpeg', filename = 'uplo
     filename,
     mimeType: detectedMime,
     size: byteLength,
-    userId,
+    userId: userId ? String(userId) : null,
+    visibility,
+    resourceType,
     createdAt: new Date().toISOString(),
     data: base64Data
   };
@@ -298,10 +321,13 @@ async function createUser(userData) {
     avatar_data: userData.avatarData || userData.avatar_data || null,
     avatar_mime: userData.avatarMime || userData.avatar_mime || null,
     bio: userData.bio || '',
+    friends: Array.isArray(userData.friends) ? userData.friends.map(String) : [],
     is_verified: !!userData.isVerified || !!userData.is_verified,
+    is_admin: !!userData.isAdmin || !!userData.is_admin,
     is_banned: !!userData.isBanned || !!userData.is_banned,
     ban_reason: userData.banReason || userData.ban_reason || null,
     created_at: userData.createdAt || now,
+    updated_at: userData.updatedAt || now,
     last_seen: userData.lastSeen || now
   };
 
@@ -473,7 +499,10 @@ async function getDarkBotCommandReply(content, userId, conversationId) {
   if (command === '.menu') return getDarkPairMenu();
   if (command === '.uptime') return `DARK BOT uptime: ${Math.floor(process.uptime())} seconds`;
   if (command === '.self') return `DARK BOT is paired to ${user?.display_name || 'your account'} (${user?.nova_id || 'unknown ID'})`;
-  if (command === '.owner') return 'DARK BOT owner: +44 7700 900123';
+  if (command === '.owner') {
+    const admins = (process.env.ADMIN_NOVA_IDS || '').split(',').map(s => s.trim()).filter(Boolean);
+    return admins.length ? `DARK BOT admin: ${admins[0]}` : 'DARK BOT is configured by the server administrator.';
+  }
   if (command === '.chatjid') return conv ? `Chat JID: ${conv.id}` : 'Chat context unavailable.';
   if (command === '.channeljid') return isChannel ? `Channel JID: ${conv.id}` : 'This command only works in a channel.';
   if (command === '.getchanneljid') {
@@ -1168,6 +1197,11 @@ async function getActiveStatuses(viewerUserId) {
       continue;
     }
 
+    // Strict Status Privacy: only accepted friends (and the author) can view status updates
+    if (!(await canViewUserStatus(viewerUserId, s.user_id))) {
+      continue;
+    }
+
     const author = statusAuthorsMap.get(String(s.user_id));
     active.push({
       id: s.id,
@@ -1430,9 +1464,11 @@ async function getPosts(currentUserId, limitCount = 50, feedType = 'for-you') {
       continue;
     }
     if (p.user_id) neededUserIds.push(p.user_id);
-    if (p.quote_post_id && !p.quote_post) {
+    if (p.quote_post_id) {
       const qp = cacheStore.getPostById(p.quote_post_id);
       if (qp && qp.user_id) neededUserIds.push(qp.user_id);
+    } else if (p.quote_post?.user_id) {
+      neededUserIds.push(p.quote_post.user_id);
     }
   }
   const postAuthorsMap = await getUsersByIds(neededUserIds);
@@ -1443,7 +1479,7 @@ async function getPosts(currentUserId, limitCount = 50, feedType = 'for-you') {
     }
     const author = postAuthorsMap.get(String(p.user_id));
     let quotePost = p.quote_post || null;
-    if (p.quote_post_id && !quotePost) {
+    if (p.quote_post_id) {
       const qp = cacheStore.getPostById(p.quote_post_id);
       if (qp) {
         const qAuthor = postAuthorsMap.get(String(qp.user_id));
@@ -1453,13 +1489,25 @@ async function getPosts(currentUserId, limitCount = 50, feedType = 'for-you') {
           caption: qp.caption || '',
           image_url: qp.image_url || qp.image_data || null,
           media_items: qp.media_items || [],
-          display_name: qAuthor?.display_name || 'User',
-          nova_id: qAuthor?.nova_id || '',
-          avatar_url: qAuthor?.avatar_url || null,
-          avatar_color: qAuthor?.avatar_color || '#0A84FF',
-          is_verified: Boolean(qAuthor?.is_verified),
+          display_name: qAuthor?.display_name || quotePost?.display_name || 'User',
+          nova_id: qAuthor?.nova_id || quotePost?.nova_id || '',
+          avatar_url: qAuthor ? (qAuthor.avatar_url || null) : (quotePost?.avatar_url || null),
+          avatar_color: qAuthor?.avatar_color || quotePost?.avatar_color || '#0A84FF',
+          is_verified: qAuthor ? Boolean(qAuthor.is_verified) : Boolean(quotePost?.is_verified),
           created_at: qp.created_at
         };
+      } else if (quotePost && quotePost.user_id) {
+        const qAuthor = postAuthorsMap.get(String(quotePost.user_id));
+        if (qAuthor) {
+          quotePost = {
+            ...quotePost,
+            display_name: qAuthor.display_name || quotePost.display_name,
+            nova_id: qAuthor.nova_id || quotePost.nova_id,
+            avatar_url: qAuthor.avatar_url || null,
+            avatar_color: qAuthor.avatar_color || '#0A84FF',
+            is_verified: Boolean(qAuthor.is_verified)
+          };
+        }
       }
     }
 
@@ -1514,7 +1562,7 @@ async function getPostDetails(postId, currentUserId) {
   if (!p) return null;
   const author = await getUserById(p.user_id);
   let quotePost = p.quote_post || null;
-  if (p.quote_post_id && !quotePost) {
+  if (p.quote_post_id) {
     const qp = cacheStore.getPostById(p.quote_post_id);
     if (qp) {
       const qAuthor = await getUserById(qp.user_id);
@@ -1524,13 +1572,25 @@ async function getPostDetails(postId, currentUserId) {
         caption: qp.caption || '',
         image_url: qp.image_url || qp.image_data || null,
         media_items: qp.media_items || [],
-        display_name: qAuthor?.display_name || 'User',
-        nova_id: qAuthor?.nova_id || '',
-        avatar_url: qAuthor?.avatar_url || null,
-        avatar_color: qAuthor?.avatar_color || '#0A84FF',
-        is_verified: Boolean(qAuthor?.is_verified),
+        display_name: qAuthor?.display_name || quotePost?.display_name || 'User',
+        nova_id: qAuthor?.nova_id || quotePost?.nova_id || '',
+        avatar_url: qAuthor ? (qAuthor.avatar_url || null) : (quotePost?.avatar_url || null),
+        avatar_color: qAuthor?.avatar_color || quotePost?.avatar_color || '#0A84FF',
+        is_verified: qAuthor ? Boolean(qAuthor.is_verified) : Boolean(quotePost?.is_verified),
         created_at: qp.created_at
       };
+    } else if (quotePost && quotePost.user_id) {
+      const qAuthor = await getUserById(quotePost.user_id);
+      if (qAuthor) {
+        quotePost = {
+          ...quotePost,
+          display_name: qAuthor.display_name || quotePost.display_name,
+          nova_id: qAuthor.nova_id || quotePost.nova_id,
+          avatar_url: qAuthor.avatar_url || null,
+          avatar_color: qAuthor.avatar_color || '#0A84FF',
+          is_verified: Boolean(qAuthor.is_verified)
+        };
+      }
     }
   }
 
@@ -2007,6 +2067,764 @@ async function getCallHistory(conversationId) {
   return calls.slice(0, 50);
 }
 
+// ---------------- FRIENDS, REQUESTS, STATUS PRIVACY & MESSAGE REQUESTS ----------------
+function createHttpError(message, statusCode = 400, code = null, extra = {}) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  if (code) err.code = code;
+  Object.assign(err, extra);
+  return err;
+}
+
+function isBlockedEitherWay(userA, userB) {
+  if (!userA || !userB) return false;
+  const aBlocked = (userA.blocked_user_ids || []).map(String);
+  const bBlocked = (userB.blocked_user_ids || []).map(String);
+  return aBlocked.includes(String(userB.id)) || bBlocked.includes(String(userA.id));
+}
+
+async function areFriends(userAId, userBId) {
+  if (!userAId || !userBId || String(userAId) === String(userBId)) return false;
+  const [userA, userB] = await Promise.all([getUserById(userAId), getUserById(userBId)]);
+  if (!userA || !userB || userA.is_banned || userB.is_banned || userA.is_system || userB.is_system) return false;
+  const aFriends = (userA.friends || []).map(String);
+  const bFriends = (userB.friends || []).map(String);
+  return aFriends.includes(String(userBId)) && bFriends.includes(String(userAId));
+}
+
+function formatCompactUser(u) {
+  if (!u) return null;
+  const avatar = u.avatar_url || (u.avatar_data ? (u.avatar_data.startsWith('data:') ? u.avatar_data : `data:${u.avatar_mime || 'image/jpeg'};base64,${u.avatar_data}`) : null);
+  return {
+    id: u.id,
+    novaId: u.nova_id,
+    displayName: u.display_name || 'DARK CHAT User',
+    bio: u.bio || '',
+    avatarColor: u.avatar_color || '#0A84FF',
+    avatarUrl: avatar,
+    isVerified: Boolean(u.is_verified),
+    lastSeen: u.last_seen || null,
+    accountType: u.privacy_settings?.accountType || 'personal'
+  };
+}
+
+async function getFriendsList(userId) {
+  const me = await getUserById(userId);
+  if (!me) return [];
+  const candidateIds = Array.from(new Set((me.friends || []).map(String))).filter(id => id !== String(userId));
+  if (!candidateIds.length) return [];
+  const map = await getUsersByIds(candidateIds);
+  const friends = [];
+  for (const fid of candidateIds) {
+    const u = map.get(fid);
+    if (!u || u.is_banned || u.is_system) continue;
+    const theirFriends = (u.friends || []).map(String);
+    if (!theirFriends.includes(String(userId))) continue;
+    friends.push(formatCompactUser(u));
+  }
+  friends.sort((a, b) => String(a.displayName || '').localeCompare(String(b.displayName || '')));
+  return friends;
+}
+
+async function getFriendsCount(userId) {
+  const list = await getFriendsList(userId);
+  return list.length;
+}
+
+async function canViewUserStatus(viewerUserId, authorUserId) {
+  if (!viewerUserId || !authorUserId) return false;
+  if (String(viewerUserId) === String(authorUserId)) return true;
+  const [viewer, author] = await Promise.all([getUserById(viewerUserId), getUserById(authorUserId)]);
+  if (!viewer || !author || viewer.is_banned || author.is_banned) return false;
+  if (isBlockedEitherWay(viewer, author)) return false;
+  if (author.privacy_settings && author.privacy_settings.status === false) return false;
+  return areFriends(viewerUserId, authorUserId);
+}
+
+async function canViewStatus(statusId, viewerUserId) {
+  const s = cacheStore.getStatusById(statusId);
+  if (!s) return false;
+  const createdMs = new Date(s.created_at || 0).getTime();
+  const expiresMs = s.expires_at ? new Date(s.expires_at).getTime() : (createdMs + 24 * 60 * 60 * 1000);
+  if (expiresMs <= Date.now() || (Date.now() - createdMs >= 24 * 60 * 60 * 1000)) return false;
+  return canViewUserStatus(viewerUserId, s.user_id);
+}
+
+async function getFriendshipState(viewerId, targetId) {
+  const uid = String(viewerId);
+  const tid = String(targetId);
+  const [viewer, target] = await Promise.all([getUserById(uid), getUserById(tid)]);
+  const isFriend = await areFriends(uid, tid);
+  const isBlockedByMe = (viewer?.blocked_user_ids || []).map(String).includes(tid);
+  const hasBlockedMe = (target?.blocked_user_ids || []).map(String).includes(uid);
+  const allReqs = cacheStore.getAllFriendRequests();
+  const incoming = allReqs.find(r => r.status === 'pending' && String(r.sender_id) === tid && String(r.recipient_id) === uid) || null;
+  const outgoing = allReqs.find(r => r.status === 'pending' && String(r.sender_id) === uid && String(r.recipient_id) === tid) || null;
+  let friendshipStatus = 'none';
+  if (isFriend) friendshipStatus = 'friends';
+  else if (incoming) friendshipStatus = 'incoming_pending';
+  else if (outgoing) friendshipStatus = 'outgoing_pending';
+  return {
+    isFriend,
+    friendshipStatus,
+    friendRequestId: incoming?.id || outgoing?.id || null,
+    incomingRequestId: incoming?.id || null,
+    outgoingRequestId: outgoing?.id || null,
+    isBlockedByMe,
+    hasBlockedMe,
+    isBlocked: isBlockedByMe || hasBlockedMe
+  };
+}
+
+async function syncFriendRequestDoc(reqObj) {
+  await ensureInit();
+  if (firestoreDb && reqObj) {
+    setDoc(doc(firestoreDb, 'friend_requests', String(reqObj.id)), reqObj).catch(err => {
+      handleFirestoreError(err, OperationType.WRITE, `friend_requests/${reqObj.id}`);
+    });
+  }
+}
+
+async function deleteFriendRequestDoc(id) {
+  await ensureInit();
+  if (firestoreDb) {
+    deleteDoc(doc(firestoreDb, 'friend_requests', String(id))).catch(err => {
+      handleFirestoreError(err, OperationType.DELETE, `friend_requests/${id}`);
+    });
+  }
+}
+
+async function getFriendRequestsForUser(userId) {
+  const uid = String(userId);
+  const all = cacheStore.getAllFriendRequests();
+  const incomingRaw = all.filter(r => String(r.recipient_id) === uid && r.status === 'pending');
+  const sentRaw = all.filter(r => String(r.sender_id) === uid && r.status === 'pending');
+  const neededIds = [
+    ...incomingRaw.map(r => r.sender_id),
+    ...sentRaw.map(r => r.recipient_id)
+  ];
+  const usersMap = await getUsersByIds(neededIds);
+
+  const incoming = incomingRaw
+    .map(r => {
+      const sender = usersMap.get(String(r.sender_id));
+      if (!sender || sender.is_banned) return null;
+      return {
+        id: r.id,
+        senderId: r.sender_id,
+        recipientId: r.recipient_id,
+        status: r.status,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+        user: formatCompactUser(sender)
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  const sent = sentRaw
+    .map(r => {
+      const recipient = usersMap.get(String(r.recipient_id));
+      if (!recipient || recipient.is_banned) return null;
+      return {
+        id: r.id,
+        senderId: r.sender_id,
+        recipientId: r.recipient_id,
+        status: r.status,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+        user: formatCompactUser(recipient)
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  const friends = await getFriendsList(uid);
+  return {
+    incoming,
+    sent,
+    friends,
+    unreadCount: incoming.length,
+    friendsCount: friends.length
+  };
+}
+
+async function sendFriendRequest(senderId, recipientId) {
+  const sid = String(senderId);
+  const rid = String(recipientId);
+  if (sid === rid) throw createHttpError('You cannot send a friend request to yourself', 400);
+  const [sender, recipient] = await Promise.all([getUserById(sid), getUserById(rid)]);
+  if (!sender || !recipient || recipient.is_banned || recipient.is_system) {
+    throw createHttpError('User not found', 404);
+  }
+  if (isBlockedEitherWay(sender, recipient)) {
+    throw createHttpError('You cannot send a friend request to this user', 403, 'BLOCKED');
+  }
+  if (await areFriends(sid, rid)) {
+    throw createHttpError('You are already friends', 409, 'ALREADY_FRIENDS');
+  }
+  const all = cacheStore.getAllFriendRequests();
+  const duplicate = all.find(r => r.status === 'pending' && String(r.sender_id) === sid && String(r.recipient_id) === rid);
+  if (duplicate) {
+    throw createHttpError('Friend request already sent', 409, 'DUPLICATE_REQUEST');
+  }
+  const reverse = all.find(r => r.status === 'pending' && String(r.sender_id) === rid && String(r.recipient_id) === sid);
+  if (reverse) {
+    throw createHttpError('This user has already sent you a friend request. Check your Friends Requests inbox to accept or decline it.', 409, 'REVERSE_PENDING', { reverseRequestId: reverse.id });
+  }
+
+  const now = new Date().toISOString();
+  const reqObj = {
+    id: 'fr_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex'),
+    sender_id: sid,
+    recipient_id: rid,
+    status: 'pending',
+    created_at: now,
+    updated_at: now
+  };
+  cacheStore.setFriendRequest(reqObj);
+  await syncFriendRequestDoc(reqObj);
+
+  const notification = await createNotification({
+    userId: rid,
+    actorId: sid,
+    type: 'friend_request',
+    payload: { requestId: reqObj.id, senderId: sid }
+  });
+
+  return {
+    request: {
+      id: reqObj.id,
+      senderId: sid,
+      recipientId: rid,
+      status: reqObj.status,
+      createdAt: reqObj.created_at,
+      user: formatCompactUser(recipient)
+    },
+    sender,
+    recipient,
+    notification: { ...notification, actor_name: sender.display_name || 'Someone' }
+  };
+}
+
+async function acceptFriendRequest(requestId, actorUserId) {
+  const reqObj = cacheStore.getFriendRequestById(requestId);
+  if (!reqObj) throw createHttpError('Friend request not found', 404);
+  if (String(reqObj.recipient_id) !== String(actorUserId)) {
+    throw createHttpError('You can only accept friend requests sent to your account', 403);
+  }
+  if (reqObj.status !== 'pending') {
+    throw createHttpError('This friend request is no longer pending', 400);
+  }
+  const [sender, recipient] = await Promise.all([getUserById(reqObj.sender_id), getUserById(reqObj.recipient_id)]);
+  if (!sender || !recipient || sender.is_banned || recipient.is_banned) {
+    throw createHttpError('User account is unavailable', 404);
+  }
+  if (isBlockedEitherWay(sender, recipient)) {
+    throw createHttpError('Cannot accept request because a user is blocked', 403);
+  }
+
+  const now = new Date().toISOString();
+  const updatedReq = { ...reqObj, status: 'accepted', updated_at: now };
+  cacheStore.setFriendRequest(updatedReq);
+  await syncFriendRequestDoc(updatedReq);
+
+  const senderFriends = Array.from(new Set([...(sender.friends || []).map(String), String(recipient.id)]));
+  const recipientFriends = Array.from(new Set([...(recipient.friends || []).map(String), String(sender.id)]));
+  await Promise.all([
+    updateUser(sender.id, { friends: senderFriends }),
+    updateUser(recipient.id, { friends: recipientFriends })
+  ]);
+
+  // Clean any stray reverse pending request
+  const stray = cacheStore.getAllFriendRequests().filter(
+    r => r.id !== reqObj.id && r.status === 'pending' &&
+      ((String(r.sender_id) === String(sender.id) && String(r.recipient_id) === String(recipient.id)) ||
+       (String(r.sender_id) === String(recipient.id) && String(r.recipient_id) === String(sender.id)))
+  );
+  for (const s of stray) {
+    cacheStore.deleteFriendRequest(s.id);
+    deleteFriendRequestDoc(s.id).catch(() => {});
+  }
+
+  const notification = await createNotification({
+    userId: sender.id,
+    actorId: recipient.id,
+    type: 'friend_accepted',
+    payload: { requestId: updatedReq.id, friendId: recipient.id }
+  });
+
+  const [senderFriendsCount, recipientFriendsCount] = await Promise.all([
+    getFriendsCount(sender.id),
+    getFriendsCount(recipient.id)
+  ]);
+
+  return {
+    request: updatedReq,
+    sender,
+    recipient,
+    senderFriendsCount,
+    recipientFriendsCount,
+    notification: { ...notification, actor_name: recipient.display_name || 'Someone' }
+  };
+}
+
+async function declineFriendRequest(requestId, actorUserId) {
+  const reqObj = cacheStore.getFriendRequestById(requestId);
+  if (!reqObj) throw createHttpError('Friend request not found', 404);
+  if (String(reqObj.recipient_id) !== String(actorUserId)) {
+    throw createHttpError('You can only decline friend requests sent to your account', 403);
+  }
+  if (reqObj.status !== 'pending') {
+    throw createHttpError('This friend request is no longer pending', 400);
+  }
+  const updatedReq = { ...reqObj, status: 'declined', updated_at: new Date().toISOString() };
+  cacheStore.setFriendRequest(updatedReq);
+  await syncFriendRequestDoc(updatedReq);
+  return updatedReq;
+}
+
+async function cancelFriendRequest(requestId, actorUserId) {
+  const reqObj = cacheStore.getFriendRequestById(requestId);
+  if (!reqObj) throw createHttpError('Friend request not found', 404);
+  if (String(reqObj.sender_id) !== String(actorUserId)) {
+    throw createHttpError('You can only cancel friend requests you sent', 403);
+  }
+  if (reqObj.status !== 'pending') {
+    throw createHttpError('Only pending friend requests can be cancelled', 400);
+  }
+  cacheStore.deleteFriendRequest(reqObj.id);
+  await deleteFriendRequestDoc(reqObj.id);
+  return reqObj;
+}
+
+async function deleteFriendRequest(requestId, actorUserId) {
+  const reqObj = cacheStore.getFriendRequestById(requestId);
+  if (!reqObj) throw createHttpError('Friend request not found', 404);
+  const uid = String(actorUserId);
+  const isRecipient = String(reqObj.recipient_id) === uid;
+  const isSenderNonPending = String(reqObj.sender_id) === uid && reqObj.status !== 'pending';
+  if (!isRecipient && !isSenderNonPending) {
+    throw createHttpError('You are not authorized to delete this friend request', 403);
+  }
+  cacheStore.deleteFriendRequest(reqObj.id);
+  await deleteFriendRequestDoc(reqObj.id);
+  return reqObj;
+}
+
+async function removeFriend(actorUserId, friendUserId) {
+  const uid = String(actorUserId);
+  const fid = String(friendUserId);
+  if (uid === fid) throw createHttpError('Invalid friend ID', 400);
+  const [user, friend] = await Promise.all([getUserById(uid), getUserById(fid)]);
+  if (!user) throw createHttpError('User not found', 404);
+
+  const nextUserFriends = (user.friends || []).map(String).filter(id => id !== fid);
+  await updateUser(uid, { friends: nextUserFriends });
+
+  if (friend) {
+    const nextFriendFriends = (friend.friends || []).map(String).filter(id => id !== uid);
+    await updateUser(fid, { friends: nextFriendFriends });
+  }
+
+  // Clean accepted/declined request entries between them so future requests work cleanly
+  const matchingReqs = cacheStore.getAllFriendRequests().filter(
+    r => (String(r.sender_id) === uid && String(r.recipient_id) === fid) ||
+         (String(r.sender_id) === fid && String(r.recipient_id) === uid)
+  );
+  for (const r of matchingReqs) {
+    cacheStore.deleteFriendRequest(r.id);
+    deleteFriendRequestDoc(r.id).catch(() => {});
+  }
+
+  const [userFriendsCount, friendFriendsCount] = await Promise.all([
+    getFriendsCount(uid),
+    friend ? getFriendsCount(fid) : Promise.resolve(0)
+  ]);
+
+  return { ok: true, userFriendsCount, friendFriendsCount };
+}
+
+async function cleanupRelationshipsOnBlock(blockerId, targetId) {
+  const bid = String(blockerId);
+  const tid = String(targetId);
+  // Remove mutual friendship if present
+  const [blocker, target] = await Promise.all([getUserById(bid), getUserById(tid)]);
+  if (blocker) {
+    const next = (blocker.friends || []).map(String).filter(id => id !== tid);
+    if (next.length !== (blocker.friends || []).length) {
+      await updateUser(bid, { friends: next });
+    }
+  }
+  if (target) {
+    const next = (target.friends || []).map(String).filter(id => id !== bid);
+    if (next.length !== (target.friends || []).length) {
+      await updateUser(tid, { friends: next });
+    }
+  }
+
+  // Remove any friend requests between blocker and target
+  const matchingFr = cacheStore.getAllFriendRequests().filter(
+    r => (String(r.sender_id) === bid && String(r.recipient_id) === tid) ||
+         (String(r.sender_id) === tid && String(r.recipient_id) === bid)
+  );
+  for (const r of matchingFr) {
+    cacheStore.deleteFriendRequest(r.id);
+    deleteFriendRequestDoc(r.id).catch(() => {});
+  }
+
+  // Remove pending incoming/outgoing message requests between blocker and target
+  const matchingMr = cacheStore.getAllMessageRequests().filter(
+    r => r.status === 'pending' && (
+      (String(r.sender_id) === bid && String(r.recipient_id) === tid) ||
+      (String(r.sender_id) === tid && String(r.recipient_id) === bid)
+    )
+  );
+  for (const mr of matchingMr) {
+    cacheStore.deleteMessageRequest(mr.id);
+    deleteMessageRequestDoc(mr.id).catch(() => {});
+  }
+}
+
+// ---------------- MESSAGE REQUESTS ----------------
+async function syncMessageRequestDoc(mrObj) {
+  await ensureInit();
+  if (firestoreDb && mrObj) {
+    setDoc(doc(firestoreDb, 'message_requests', String(mrObj.id)), mrObj).catch(err => {
+      handleFirestoreError(err, OperationType.WRITE, `message_requests/${mrObj.id}`);
+    });
+  }
+}
+
+async function deleteMessageRequestDoc(id) {
+  await ensureInit();
+  if (firestoreDb) {
+    deleteDoc(doc(firestoreDb, 'message_requests', String(id))).catch(err => {
+      handleFirestoreError(err, OperationType.DELETE, `message_requests/${id}`);
+    });
+  }
+}
+
+async function canUsersChatDirectly(senderId, recipientId) {
+  const sid = String(senderId);
+  const rid = String(recipientId);
+  if (sid === rid || rid === 'u_dark_pair' || sid === 'u_dark_pair') {
+    return { allowed: true, reason: 'system_or_self' };
+  }
+  const [sender, recipient] = await Promise.all([getUserById(sid), getUserById(rid)]);
+  if (!sender || !recipient || recipient.is_banned) {
+    return { allowed: false, reason: 'User not found', requiresMessageRequest: false, code: 'NOT_FOUND' };
+  }
+  if (isBlockedEitherWay(sender, recipient)) {
+    return { allowed: false, reason: 'Messaging is unavailable because this user is blocked.', requiresMessageRequest: false, code: 'BLOCKED' };
+  }
+  if (await areFriends(sid, rid)) {
+    return { allowed: true, reason: 'friends' };
+  }
+  const existingDm = await findDmBetween(sid, rid);
+  if (existingDm) {
+    return { allowed: true, reason: 'existing_dm', conversation: existingDm };
+  }
+  const whoCanMessage = recipient.privacy_settings?.whoCanMessage || 'everyone';
+  if (whoCanMessage === 'nobody' || whoCanMessage === 'contacts') {
+    return {
+      allowed: false,
+      reason: whoCanMessage === 'nobody'
+        ? 'This user is not accepting messages right now.'
+        : 'Only accepted friends can message this user.',
+      requiresMessageRequest: false,
+      code: 'PRIVACY_RESTRICTED'
+    };
+  }
+  return {
+    allowed: false,
+    reason: 'You are not friends yet. Your message will be sent as a message request.',
+    requiresMessageRequest: true,
+    code: 'MESSAGE_REQUEST_REQUIRED'
+  };
+}
+
+async function sendMessageRequest({ senderId, recipientId, content = '', media = null }) {
+  const sid = String(senderId);
+  const rid = String(recipientId);
+  if (sid === rid) throw createHttpError('Cannot send a message request to yourself', 400);
+  const [sender, recipient] = await Promise.all([getUserById(sid), getUserById(rid)]);
+  if (!sender || !recipient || recipient.is_banned || recipient.is_system) {
+    throw createHttpError('User not found', 404);
+  }
+  const cleanText = String(content || '').trim().slice(0, 4000);
+  const hasMedia = media && (media.data || media.url);
+  if (!cleanText && !hasMedia) {
+    throw createHttpError('Please enter a message or attach media', 400);
+  }
+
+  const check = await canUsersChatDirectly(sid, rid);
+  if (check.allowed) {
+    throw createHttpError('You can already message this user directly.', 409, 'DIRECT_CHAT_ALLOWED', {
+      conversationId: check.conversation?.id || null
+    });
+  }
+  if (!check.requiresMessageRequest) {
+    throw createHttpError(check.reason || 'Messaging is restricted by user privacy settings.', 403, check.code || 'PRIVACY_RESTRICTED');
+  }
+
+  const all = cacheStore.getAllMessageRequests();
+  const duplicatePending = all.find(r => r.status === 'pending' && String(r.sender_id) === sid && String(r.recipient_id) === rid);
+  if (duplicatePending) {
+    throw createHttpError('You already have a pending message request to this user.', 409, 'DUPLICATE_MESSAGE_REQUEST');
+  }
+  const reversePending = all.find(r => r.status === 'pending' && String(r.sender_id) === rid && String(r.recipient_id) === sid);
+  if (reversePending) {
+    throw createHttpError('This user has already sent you a message request. Check your Message Requests inbox.', 409, 'REVERSE_MESSAGE_REQUEST', {
+      reverseRequestId: reversePending.id
+    });
+  }
+
+  let mediaUrl = null;
+  let mediaMime = media?.mime || null;
+  let mediaType = media?.type || null;
+  if (hasMedia) {
+    if (media.url) {
+      mediaUrl = String(media.url);
+    } else if (media.data) {
+      const fallbackMime = mediaType === 'voice' ? 'audio/webm' : mediaType === 'video' ? 'video/mp4' : mediaType === 'audio' ? 'audio/mpeg' : 'image/jpeg';
+      const ext = (mediaMime || fallbackMime).split('/')[1]?.split(';')[0] || 'bin';
+      const uploaded = await uploadToStorage({
+        data: media.data,
+        mimeType: mediaMime || fallbackMime,
+        filename: `msgreq_${Date.now()}.${ext}`,
+        userId: sid,
+        visibility: 'public',
+        resourceType: 'message_request'
+      });
+      mediaUrl = uploaded.url;
+      mediaMime = uploaded.mimeType;
+    }
+  }
+
+  let preview = cleanText;
+  if (!preview) {
+    if (mediaType === 'image') preview = '📷 Photo';
+    else if (mediaType === 'video') preview = '🎥 Video';
+    else if (mediaType === 'voice' || mediaType === 'audio') preview = '🎤 Voice note';
+    else preview = '📎 Attachment';
+  }
+
+  const now = new Date().toISOString();
+  const msgEntry = {
+    id: 'mrm_' + Date.now() + '_' + crypto.randomBytes(3).toString('hex'),
+    sender_id: sid,
+    content: cleanText || null,
+    media_type: mediaType || null,
+    media_url: mediaUrl || null,
+    media_mime: mediaMime || null,
+    created_at: now
+  };
+
+  const mrObj = {
+    id: 'mr_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex'),
+    sender_id: sid,
+    recipient_id: rid,
+    status: 'pending',
+    preview: preview.slice(0, 200),
+    messages: [msgEntry],
+    conversation_id: null,
+    created_at: now,
+    updated_at: now
+  };
+
+  cacheStore.setMessageRequest(mrObj);
+  await syncMessageRequestDoc(mrObj);
+
+  const notification = await createNotification({
+    userId: rid,
+    actorId: sid,
+    type: 'message_request',
+    payload: { requestId: mrObj.id, senderId: sid, preview: mrObj.preview }
+  });
+
+  return {
+    request: {
+      id: mrObj.id,
+      senderId: sid,
+      recipientId: rid,
+      status: mrObj.status,
+      preview: mrObj.preview,
+      messages: mrObj.messages,
+      createdAt: mrObj.created_at,
+      updatedAt: mrObj.updated_at,
+      user: formatCompactUser(recipient)
+    },
+    sender,
+    recipient,
+    notification: { ...notification, actor_name: sender.display_name || 'Someone' }
+  };
+}
+
+async function getMessageRequestsForUser(userId) {
+  const uid = String(userId);
+  const all = cacheStore.getAllMessageRequests();
+  const incomingRaw = all.filter(r => String(r.recipient_id) === uid && r.status === 'pending');
+  const sentRaw = all.filter(r => String(r.sender_id) === uid && r.status === 'pending');
+  const neededIds = [
+    ...incomingRaw.map(r => r.sender_id),
+    ...sentRaw.map(r => r.recipient_id)
+  ];
+  const usersMap = await getUsersByIds(neededIds);
+
+  const incoming = incomingRaw
+    .map(r => {
+      const sender = usersMap.get(String(r.sender_id));
+      if (!sender || sender.is_banned) return null;
+      return {
+        id: r.id,
+        senderId: r.sender_id,
+        recipientId: r.recipient_id,
+        status: r.status,
+        preview: r.preview || '',
+        messages: r.messages || [],
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+        user: formatCompactUser(sender)
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime());
+
+  const sent = sentRaw
+    .map(r => {
+      const recipient = usersMap.get(String(r.recipient_id));
+      if (!recipient || recipient.is_banned) return null;
+      return {
+        id: r.id,
+        senderId: r.sender_id,
+        recipientId: r.recipient_id,
+        status: r.status,
+        preview: r.preview || '',
+        messages: r.messages || [],
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+        user: formatCompactUser(recipient)
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime());
+
+  return {
+    incoming,
+    sent,
+    unreadCount: incoming.length
+  };
+}
+
+async function acceptMessageRequest(requestId, actorUserId) {
+  const mrObj = cacheStore.getMessageRequestById(requestId);
+  if (!mrObj) throw createHttpError('Message request not found', 404);
+  if (String(mrObj.recipient_id) !== String(actorUserId)) {
+    throw createHttpError('You can only accept message requests sent to your account', 403);
+  }
+  if (mrObj.status !== 'pending') {
+    throw createHttpError('This message request is no longer pending', 400);
+  }
+  const [sender, recipient] = await Promise.all([getUserById(mrObj.sender_id), getUserById(mrObj.recipient_id)]);
+  if (!sender || !recipient || sender.is_banned || recipient.is_banned) {
+    throw createHttpError('User account is unavailable', 404);
+  }
+  if (isBlockedEitherWay(sender, recipient)) {
+    throw createHttpError('Cannot accept request because a user is blocked', 403);
+  }
+
+  let conv = await findDmBetween(sender.id, recipient.id);
+  const now = new Date().toISOString();
+  if (!conv) {
+    conv = await createConversation({
+      type: 'dm',
+      ownerId: recipient.id,
+      memberIds: [sender.id, recipient.id],
+      members: {
+        [sender.id]: { role: 'member', joined_at: now },
+        [recipient.id]: { role: 'member', joined_at: now }
+      }
+    });
+  }
+
+  const createdMessages = [];
+  for (const item of (mrObj.messages || [])) {
+    const saved = await createMessage(conv.id, {
+      senderId: item.sender_id || sender.id,
+      content: item.content || null,
+      mediaType: item.media_type || null,
+      mediaUrl: item.media_url || null,
+      mediaData: item.media_url || null,
+      mediaMime: item.media_mime || null
+    });
+    createdMessages.push({
+      ...saved,
+      display_name: sender.display_name || 'User',
+      avatar_color: sender.avatar_color || '#0A84FF',
+      avatar_url: sender.avatar_url || null,
+      is_verified: Boolean(sender.is_verified)
+    });
+  }
+
+  const updatedMr = {
+    ...mrObj,
+    status: 'accepted',
+    conversation_id: conv.id,
+    updated_at: now
+  };
+  cacheStore.setMessageRequest(updatedMr);
+  await syncMessageRequestDoc(updatedMr);
+
+  const notification = await createNotification({
+    userId: sender.id,
+    actorId: recipient.id,
+    type: 'message_accepted',
+    payload: { requestId: updatedMr.id, conversationId: conv.id }
+  });
+
+  return {
+    request: updatedMr,
+    conversationId: conv.id,
+    conversation: conv,
+    messages: createdMessages,
+    sender,
+    recipient,
+    notification: { ...notification, actor_name: recipient.display_name || 'Someone' }
+  };
+}
+
+async function declineMessageRequest(requestId, actorUserId) {
+  const mrObj = cacheStore.getMessageRequestById(requestId);
+  if (!mrObj) throw createHttpError('Message request not found', 404);
+  if (String(mrObj.recipient_id) !== String(actorUserId)) {
+    throw createHttpError('You can only decline message requests sent to your account', 403);
+  }
+  if (mrObj.status !== 'pending') {
+    throw createHttpError('This message request is no longer pending', 400);
+  }
+  const updatedMr = {
+    ...mrObj,
+    status: 'declined',
+    updated_at: new Date().toISOString()
+  };
+  cacheStore.setMessageRequest(updatedMr);
+  await syncMessageRequestDoc(updatedMr);
+  return updatedMr;
+}
+
+async function deleteMessageRequest(requestId, actorUserId) {
+  const mrObj = cacheStore.getMessageRequestById(requestId);
+  if (!mrObj) throw createHttpError('Message request not found', 404);
+  const uid = String(actorUserId);
+  if (String(mrObj.recipient_id) !== uid && String(mrObj.sender_id) !== uid) {
+    throw createHttpError('You are not authorized to delete this message request', 403);
+  }
+  cacheStore.deleteMessageRequest(mrObj.id);
+  await deleteMessageRequestDoc(mrObj.id);
+  return mrObj;
+}
+
 module.exports = {
   ensureInit,
   handleFirestoreError,
@@ -2018,6 +2836,7 @@ module.exports = {
   // Users
   createUser,
   getUserById,
+  getUsersByIds,
   getUserByNovaId,
   updateUser,
   getAllUsers,
@@ -2027,6 +2846,29 @@ module.exports = {
   getDarkBotCommandReply,
   getDarkPairReply,
   deleteUser,
+  // Social / Friends / Message Requests / Privacy
+  isBlockedEitherWay,
+  areFriends,
+  formatCompactUser,
+  getFriendsList,
+  getFriendsCount,
+  canViewUserStatus,
+  canViewStatus,
+  getFriendshipState,
+  getFriendRequestsForUser,
+  sendFriendRequest,
+  acceptFriendRequest,
+  declineFriendRequest,
+  cancelFriendRequest,
+  deleteFriendRequest,
+  removeFriend,
+  cleanupRelationshipsOnBlock,
+  canUsersChatDirectly,
+  sendMessageRequest,
+  getMessageRequestsForUser,
+  acceptMessageRequest,
+  declineMessageRequest,
+  deleteMessageRequest,
   // Conversations
   createConversation,
   getConversationById,

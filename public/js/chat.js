@@ -390,6 +390,23 @@ export function initChat() {
   on('typing', onTyping);
   on('presence', onPresence);
   on('wallpaper:changed', () => applyActiveWallpaper(state.activeConv));
+  on('chat:user-updated', () => {
+    if (state.activeConv) {
+      renderHeader();
+      renderMessages(false);
+    }
+  });
+  on('me:updated', () => {
+    if (state.activeConv) {
+      renderHeader();
+      renderMessages(false);
+    }
+  });
+  on('friend:removed', ({ userId }) => {
+    if (state.activeConv?.type === 'dm' && String(state.activeConv.other_user?.id) === String(userId)) {
+      emit('data:refresh-conversations');
+    }
+  });
 }
 
 function onMessageReaction(payload) {
@@ -2205,22 +2222,26 @@ async function openConversationInfo() {
       footer: `<div class="sheet-pad stack">
         <button class="btn btn-primary btn-block" id="info-call">${icon('phone')} Voice call</button>
         <button class="btn btn-ghost btn-block" id="info-video">${icon('video')} Video call</button>
+        <button class="btn btn-ghost btn-block" id="info-view-profile">${icon('user')} View profile & friendship</button>
         <button class="btn btn-ghost btn-block" id="info-wallpaper">${icon('image')} Chat wallpaper</button>
         <button class="btn btn-danger btn-block" id="info-block">${icon('lock')} Block user</button>
       </div>`,
       onMount(sheet) {
         sheet.querySelector('#info-call').addEventListener('click', () => { closeSheet(); startCall('voice'); });
         sheet.querySelector('#info-video').addEventListener('click', () => { closeSheet(); startCall('video'); });
+        sheet.querySelector('#info-view-profile')?.addEventListener('click', () => { closeSheet(); emit('profile:open-user', u.id); });
         sheet.querySelector('#info-wallpaper')?.addEventListener('click', () => { closeSheet(); openWallpaperPicker({ conv }); });
         sheet.querySelector('#info-block').addEventListener('click', async () => {
           closeSheet();
           const ok = await confirmSheet({ title: 'Block user', message: `Block ${u.display_name || 'this user'}?`, confirmText: 'Block', danger: true });
           if (!ok) return;
           try {
-            await api.block(u.nova_id);
+            await api.block({ userId: u.id });
             conv.blocked_by_me = true;
             state.settings.blockedUserIds = Array.from(new Set([...(state.settings.blockedUserIds || []), u.id]));
             updateBlockedChatState(conv);
+            emit('friends:refresh');
+            emit('status:refresh');
             toast('User blocked', 'success');
           } catch (err) { toast(err.message || 'Could not block'); }
         });

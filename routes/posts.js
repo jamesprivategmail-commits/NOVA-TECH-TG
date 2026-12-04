@@ -118,7 +118,7 @@ router.post('/', async (req, res) => {
 // DELETE /api/posts/:id - only your own post or admin
 router.delete('/:id', async (req, res) => {
   try {
-    const ok = await deletePost(req.params.id, req.user.id, isAdminNovaId(req.user.novaId));
+    const ok = await deletePost(req.params.id, req.user.id, isAdminNovaId(req.user.novaId, req.authUser));
     if (!ok) return res.status(404).json({ error: 'Post not found or unauthorized' });
     res.json({ ok: true });
   } catch (err) {

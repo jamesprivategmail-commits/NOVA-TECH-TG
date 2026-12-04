@@ -29,6 +29,8 @@ export const state = {
   posts: [],
   notifications: [],
   unreadNotifications: 0,
+  friendsData: { incoming: [], sent: [], friends: [], unreadCount: 0, friendsCount: 0 },
+  messageRequests: { incoming: [], sent: [], unreadCount: 0 },
   presence: {},          // userId -> online boolean
   typing: {},            // conversationId -> { userId -> expiresAt }
   settings: { privacySettings: {}, blockedUserIds: [] },
@@ -80,6 +82,8 @@ export function clearSession() {
   state.posts = [];
   state.notifications = [];
   state.unreadNotifications = 0;
+  state.friendsData = { incoming: [], sent: [], friends: [], unreadCount: 0, friendsCount: 0 };
+  state.messageRequests = { incoming: [], sent: [], unreadCount: 0 };
   state.presence = {};
   state.typing = {};
   state.readAt = {};

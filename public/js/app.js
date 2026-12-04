@@ -1,14 +1,14 @@
 // app.js - boot + router
 import { api } from './api.js';
 import { state, loadToken, on, emit, saveCachedMe } from './state.js';
-import { $, toast, closeSheet } from './ui.js';
+import { $, avatar, toast, openSheet, closeSheet } from './ui.js';
 import { connectSocket, disconnectSocket, sendMessage } from './socket.js';
 
 import { initAuth, showAuth, hideAuth, forceLogout, logout } from './auth.js';
-import { initChats, refreshConversations, showChatsLoading, showChatsError, renderMeHeader, exitArchiveMode } from './chats.js';
+import { initChats, refreshConversations, showChatsLoading, showChatsError, renderMeHeader, exitArchiveMode, renderChats } from './chats.js';
 import { initChat, openConversation, closeConversation } from './chat.js';
 import { initStatus, loadStatuses } from './status.js';
-import { initDiscover, loadDiscover } from './discover.js';
+import { initDiscover, loadDiscover, openSavedMessages } from './discover.js';
 import { initPosts, loadPosts, isPostDetailOpen, closePostDetail } from './posts.js';
 import { initProfile, renderProfile } from './profile.js';
 import { initSettings, loadProfileSettings } from './settings.js';
@@ -28,8 +28,61 @@ const SCREENS = {
 
 let currentTab = 'chats';
 const loadedTabs = new Set(['chats']);
+let deferredInstallPrompt = null;
 
 const isDesktop = () => window.matchMedia('(min-width: 900px)').matches;
+const isStandalonePwa = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+
+export async function promptInstall() {
+  if (deferredInstallPrompt) {
+    deferredInstallPrompt.prompt();
+    const choice = await deferredInstallPrompt.userChoice.catch(() => null);
+    if (choice?.outcome === 'accepted') {
+      deferredInstallPrompt = null;
+      document.getElementById('drawer-install')?.classList.add('hidden');
+    }
+    return true;
+  }
+  if (/iphone|ipad|ipod/i.test(navigator.userAgent) && !isStandalonePwa()) {
+    openSheet({
+      title: 'Install DARK CHAT',
+      body: `<div class="sheet-pad stack" style="text-align:center;align-items:center">
+        <img src="assets/logo.jpg?v=5" alt="DARK CHAT" style="width:64px;height:64px;border-radius:16px">
+        <div style="font-size:17px;font-weight:700">Add to Home Screen</div>
+        <div class="muted" style="font-size:13.5px;line-height:1.5;max-width:300px">
+          Tap the <b>Share</b> button in Safari's toolbar, then select <b>Add to Home Screen</b> to install DARK CHAT.
+        </div>
+      </div>`
+    });
+    return true;
+  }
+  toast('Open your browser menu to install DARK CHAT');
+  return false;
+}
+
+function wireInstallPrompt() {
+  const drawerInstallBtn = document.getElementById('drawer-install');
+  const syncInstallBtn = () => {
+    if (!drawerInstallBtn) return;
+    if (isStandalonePwa() || window.Capacitor?.isNativePlatform?.()) {
+      drawerInstallBtn.classList.add('hidden');
+      return;
+    }
+    const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    drawerInstallBtn.classList.toggle('hidden', !deferredInstallPrompt && !isIos);
+  };
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    syncInstallBtn();
+  });
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    syncInstallBtn();
+    toast('DARK CHAT installed', 'success');
+  });
+  syncInstallBtn();
+}
 
 export function showTab(name) {
   if (!SCREENS[name]) return;
@@ -56,16 +109,27 @@ function showChatPlaceholder() {
   const screen = $('#screen-chat');
   if (!screen) return;
   screen.hidden = false;
-  screen.classList.add('active');
+  screen.classList.add('active', 'is-placeholder');
   const messages = $('#messages');
-  if (messages) messages.innerHTML = `<div class="empty">
-    <div class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-message"></use></svg></div>
-    <div class="title">Select a conversation</div>
-    <div class="subtitle">Pick a chat from the list, or start a new one with a friend's DARK CHAT ID.</div></div>`;
+  if (messages) {
+    messages.innerHTML = `<div class="desktop-welcome">
+      <img src="assets/logo.jpg?v=5" alt="DARK CHAT" class="desktop-welcome-logo">
+      <div class="desktop-welcome-title">Welcome to DARK CHAT</div>
+      <div class="desktop-welcome-sub">Select a conversation from the left, start a new chat with a friend's DARK CHAT ID, or open Updates.</div>
+      <div class="desktop-welcome-actions">
+        <button type="button" class="btn btn-primary btn-sm" id="welcome-new-chat">New chat</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="welcome-updates">Updates</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="welcome-saved">Saved Messages</button>
+      </div>
+    </div>`;
+    $('#welcome-new-chat')?.addEventListener('click', () => document.getElementById('new-chat-btn')?.click());
+    $('#welcome-updates')?.addEventListener('click', () => showTab('posts'));
+    $('#welcome-saved')?.addEventListener('click', () => openSavedMessages());
+  }
   const title = $('#chat-title'); if (title) title.textContent = 'DARK CHAT';
-  const sub = $('#chat-sub'); if (sub) sub.textContent = 'Choose a conversation';
+  const sub = $('#chat-sub'); if (sub) sub.textContent = 'Private real-time messaging';
   const avatarEl = $('#chat-avatar');
-  if (avatarEl) avatarEl.outerHTML = '<span class="avatar avatar-sm" id="chat-avatar"></span>';
+  if (avatarEl) avatarEl.outerHTML = '<span class="avatar avatar-sm" id="chat-avatar"><img src="assets/logo.jpg?v=5" alt=""></span>';
 }
 
 function updateLayout() {
@@ -122,13 +186,17 @@ function wireChrome() {
   };
   menuBtn?.addEventListener('click', () => drawer?.classList.contains('open') ? closeDrawer() : openDrawer());
   document.getElementById('drawer-scrim')?.addEventListener('click', closeDrawer);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && drawer?.classList.contains('open')) closeDrawer();
+  });
   document.getElementById('drawer-profile-btn')?.addEventListener('click', () => { closeDrawer(); showTab('profile'); });
   document.getElementById('drawer-settings')?.addEventListener('click', () => {
     closeDrawer(); showTab('profile');
     requestAnimationFrame(() => document.getElementById('profile-settings-action')?.click());
   });
-  document.getElementById('drawer-calls')?.addEventListener('click', () => toast('Open a conversation to start a call'));
-  document.getElementById('drawer-saved')?.addEventListener('click', () => { closeDrawer(); document.getElementById('new-chat-btn')?.click(); });
+  document.getElementById('drawer-calls')?.addEventListener('click', () => { closeDrawer(); toast('Open a conversation to start a call'); });
+  document.getElementById('drawer-saved')?.addEventListener('click', () => { closeDrawer(); openSavedMessages(); });
+  document.getElementById('drawer-install')?.addEventListener('click', () => { closeDrawer(); promptInstall(); });
   drawer?.querySelectorAll('[data-drawer-tab]').forEach((button) => button.addEventListener('click', () => { closeDrawer(); showTab(button.dataset.drawerTab); }));
   document.getElementById('header-updates-btn')?.addEventListener('click', () => showTab('posts'));
   document.getElementById('posts-back-btn')?.addEventListener('click', () => showTab('chats'));
@@ -173,7 +241,7 @@ function wireChrome() {
     const me = state.me;
     if (!me) return;
     const avatarEl = document.getElementById('drawer-avatar');
-    if (avatarEl) { avatarEl.textContent = (me.displayName || 'DARK').slice(0, 2).toUpperCase(); avatarEl.style.background = me.avatarColor || '#2488ff'; }
+    if (avatarEl) avatarEl.outerHTML = avatar(me, { size: 'lg', id: 'drawer-avatar' });
     const name = document.getElementById('drawer-name');
     const handle = document.getElementById('drawer-handle');
     if (name) name.textContent = me.displayName || 'DARK CHAT';
@@ -215,6 +283,7 @@ function wireChrome() {
 
 function wireEvents() {
   on('tab:show', () => updateLayout());
+  on('pwa:install', () => promptInstall());
   on('auth:signed-in', onSignedIn);
   on('auth:expired', () => { disconnectSocket(); forceLogout('Your session expired - please log in again.'); });
   on('auth:logout', () => { disconnectSocket(); logout(); });
@@ -280,6 +349,8 @@ function wireConnectivity() {
 
 async function boot() {
   initViewport();
+  wireConnectivity();
+  wireInstallPrompt();
   wireChrome();
   wireEvents();
   initAuth();

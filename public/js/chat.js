@@ -413,6 +413,7 @@ export async function openConversation(conv) {
   clearAttachment(false);
   clearReply();
   els.screen.hidden = false;
+  els.screen.classList.remove('is-placeholder');
   els.screen.classList.add('active');
   document.querySelectorAll('.screen-list').forEach((s) => s.classList.add('chat-open'));
   renderHeader();

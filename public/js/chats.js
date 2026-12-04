@@ -62,6 +62,11 @@ export function initChats() {
   on('conversations:changed', () => { renderChats(); updateFilterChips(); updateChatsNavDot(); });
   on('unread:changed', () => { updateFilterChips(); updateChatsNavDot(); });
   on('settings:changed', () => { renderChats(); updateFilterChips(); updateChatsNavDot(); });
+  on('chat:open', (conv) => {
+    els.list?.querySelectorAll('[data-conv]').forEach((row) => {
+      row.classList.toggle('active-chat', conv && row.dataset.conv === String(conv.id));
+    });
+  });
   on('call:group:active-updated', (payload) => {
     state.activeCalls = state.activeCalls || {};
     state.activeCalls[payload.conversationId] = payload;
@@ -200,16 +205,20 @@ function conversationRow(conv) {
   const isMine = conv.last_sender_id && state.me?.id && String(conv.last_sender_id) === String(state.me.id);
   const unreadCount = isMine ? 0 : ((typeof state.unread[conv.id] === 'number') ? state.unread[conv.id] : (conv.unread_count || 0));
   const user = conversationAvatarUser(conv);
-  const badge = conv.type === 'group' ? '<span class="pill group">Group</span>'
-    : conv.type === 'channel' ? '<span class="pill channel">Channel</span>'
-    : conv.type === 'notes' ? '<span class="pill">Notes</span>' : '';
+  const typeLabel = conv.type === 'group' ? 'Group'
+    : conv.type === 'channel' ? 'Channel'
+    : conv.type === 'notes' ? 'Saved Notes' : '';
   const pin = conv.pinned ? `<span class="pin-flag">${icon('pin')}</span>` : '';
-  const archived = conv.archived ? `<span class="pill">Archived</span>` : '';
+  const metaParts = [];
+  if (typeLabel) metaParts.push(escapeHtml(typeLabel));
+  if (conv.archived) metaParts.push('Archived');
   const online = conv.type === 'dm' && conv.other_user && state.presence[conv.other_user.id];
   const liveCall = state.activeCalls && state.activeCalls[conv.id] && state.activeCalls[conv.id].active
-    ? `<span class="pill" style="background:var(--green);color:#04220e;font-weight:700;">📞 Call (${state.activeCalls[conv.id].count || 1})</span>`
+    ? `<span class="meta-live-call"><span class="meta-live-dot" aria-hidden="true"></span>Live call (${state.activeCalls[conv.id].count || 1})</span>`
     : '';
-  return `<button class="chat-row${unreadCount > 0 ? ' is-unread' : ''}" data-conv="${escapeHtml(conv.id)}">
+  const metaLine = [liveCall, ...metaParts].filter(Boolean).join(' · ');
+  const isActive = state.activeConv && String(state.activeConv.id) === String(conv.id);
+  return `<button class="chat-row${unreadCount > 0 ? ' is-unread' : ''}${isActive ? ' active-chat' : ''}" data-conv="${escapeHtml(conv.id)}">
     <span class="avatar-wrap">
       ${avatar(user)}
       ${online ? `<span class="online-dot" data-presence-user="${escapeHtml(conv.other_user.id)}"></span>` : ''}
@@ -224,7 +233,7 @@ function conversationRow(conv) {
         <span class="chat-preview">${previewHtml(conv)}</span>
         ${unreadCount > 0 && pref('showUnreadBadges', true) ? `<span class="unread" aria-label="${unreadCount} unread">${unreadCount > 99 ? '99+' : unreadCount}</span>` : ''}
       </span>
-      ${liveCall || badge || archived ? `<span class="chat-top">${liveCall}${badge}${archived}</span>` : ''}
+      ${metaLine ? `<span class="chat-meta-inline">${metaLine}</span>` : ''}
     </span>
   </button>`;
 }
@@ -454,6 +463,16 @@ export function openNewChatSheet() {
             closeSheet();
             const created = state.conversations.find((c) => c.id === res.conversation?.id);
             toast('Channel created', 'success');
+            if (created) emit('chat:open', created);
+          } else if (mode === 'community') {
+            const name = sheet.querySelector('#community-name').value.trim();
+            const description = sheet.querySelector('#community-desc').value.trim();
+            if (!name) throw new ApiError('Enter a community name');
+            const res = await api.createCommunity(name, description);
+            await refreshConversations();
+            closeSheet();
+            const created = state.conversations.find((c) => c.id === res.conversation?.id);
+            toast('Community created', 'success');
             if (created) emit('chat:open', created);
           } else {
             const code = sheet.querySelector('#join-code').value.trim();

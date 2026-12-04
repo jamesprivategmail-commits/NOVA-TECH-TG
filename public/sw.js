@@ -1,14 +1,21 @@
 // sw.js - DARK CHAT service worker
 // Strategy: never cache API or realtime traffic; network-first for navigations
 // and app code (so a new build always wins), cache-first only for immutable assets.
-const VERSION = 'dark-chat-v4';
+const VERSION = 'dark-chat-v6';
 const PRECACHE = [
   '/',
   '/index.html',
-  '/css/app.css?v=3',
+  '/css/app.css?v=8',
+  '/css/reference-upgrade.css?v=9',
   '/js/app.js',
   '/manifest.json',
-  '/assets/logo.jpg'
+  '/assets/logo.jpg?v=5',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+  '/icons/icon-maskable-512.png',
+  '/apple-touch-icon.png',
+  '/favicon.png',
+  '/favicon.ico'
 ];
 
 self.addEventListener('install', (event) => {
@@ -32,6 +39,7 @@ function isImmutableAsset(pathname) {
     || pathname.startsWith('/icons/')
     || pathname === '/favicon.ico'
     || pathname === '/favicon.png'
+    || pathname === '/apple-touch-icon.png'
     || pathname === '/icon-192.png'
     || pathname === '/icon-512.png';
 }

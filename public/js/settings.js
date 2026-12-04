@@ -66,8 +66,8 @@ export function initSettings() {
 }
 
 const ACCENT_COLORS = [
+  { name: 'Crimson', hex: '#ff3b45' },
   { name: 'Electric Blue', hex: '#3da9ff' },
-  { name: 'Cyber Red', hex: '#ff3b45' },
   { name: 'Emerald', hex: '#30d158' },
   { name: 'Amethyst', hex: '#bf5af2' },
   { name: 'Sunset Orange', hex: '#ff9f0a' }
@@ -75,15 +75,22 @@ const ACCENT_COLORS = [
 
 export function applyThemePreferences() {
   const s = state.settings?.privacySettings || {};
+  const theme = s.theme === 'light' ? 'light' : 'dark';
   const fontSize = s.fontSize || 'normal';
+  const accent = s.accentColor || '#ff3b45';
 
-  document.body.classList.remove('theme-light');
+  document.body.classList.toggle('theme-light', theme === 'light');
 
   document.body.classList.remove('font-small', 'font-large');
   if (fontSize === 'small') document.body.classList.add('font-small');
   if (fontSize === 'large') document.body.classList.add('font-large');
 
-  document.documentElement.style.setProperty('--blue', '#ffffff');
+  document.documentElement.style.setProperty('--accent', accent);
+  document.documentElement.style.setProperty('--blue', accent);
+  document.documentElement.style.setProperty('--red', accent);
+
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', theme === 'light' ? '#f4f5f8' : '#050507');
 }
 
 export function settingsGroupHtml() {
@@ -102,8 +109,8 @@ export function settingsGroupHtml() {
   const calls = CALL_TOGGLES.map((t) => toggleRow(t, s)).join('');
   const notifs = NOTIF_TOGGLES.map((t) => toggleRow(t, s)).join('');
 
-  const currentTheme = s.theme || 'dark';
-  const currentAccent = s.accentColor || '#3da9ff';
+  const currentTheme = s.theme === 'light' ? 'light' : 'dark';
+  const currentAccent = s.accentColor || '#ff3b45';
   const currentFont = s.fontSize || 'normal';
 
   const appearanceHtml = `
@@ -119,7 +126,7 @@ export function settingsGroupHtml() {
       <span class="setting-icon">${icon('smile')}</span>
       <span class="setting-copy">Accent color<small>Personalize buttons and highlights</small></span>
       <div class="row" style="gap:8px" id="accent-picker">
-        ${ACCENT_COLORS.map((c) => `<button type="button" class="avatar" data-accent="${c.hex}" style="width:28px;height:28px;background:${c.hex};border:2px solid ${c.hex === currentAccent ? '#fff' : 'transparent'}" title="${c.name}"></button>`).join('')}
+        ${ACCENT_COLORS.map((c) => `<button type="button" class="avatar" data-accent="${c.hex}" aria-label="${c.name}" style="width:26px;height:26px;background:${c.hex};border:2px solid ${c.hex === currentAccent ? 'var(--text)' : 'transparent'}" title="${c.name}"></button>`).join('')}
       </div>
     </div>
     <div class="setting">
@@ -192,7 +199,7 @@ export function settingsGroupHtml() {
       </button>
       <button class="setting" data-settings-action="about">
         <span class="setting-icon">${icon('alert')}</span>
-        <span class="setting-copy">About & terms<small>DARK CHAT v2.4.0</small></span>
+        <span class="setting-copy">About &amp; app<small>DARK CHAT v3.0.0</small></span>
         <span class="chevron">${icon('chevron-right')}</span>
       </button>
       ${state.me?.isAdmin ? `<button class="setting" data-settings-action="admin"><span class="setting-icon">${icon('shield')}</span><span class="setting-copy">Admin panel</span><span class="chevron">${icon('chevron-right')}</span></button>` : ''}
@@ -232,7 +239,7 @@ export function wireSettingsGroup(root = document) {
     btn.addEventListener('click', async () => {
       const color = btn.dataset.accent;
       root.querySelectorAll('[data-accent]').forEach((b) => { b.style.border = '2px solid transparent'; });
-      btn.style.border = '2px solid #fff';
+      btn.style.border = '2px solid var(--text)';
       await saveSetting({ accentColor: color });
       applyThemePreferences();
     });
@@ -384,7 +391,8 @@ function openTwoFactorSheet() {
           pinBox.classList.add('hidden');
           await saveSetting({ twoFactorEnabled: false });
           toast('Two-step verification disabled');
-          renderSettingsList();
+          const statusSub = sheet.querySelector('.setting-copy small');
+          if (statusSub) statusSub.textContent = 'Currently Disabled';
         }
       });
 
@@ -397,7 +405,6 @@ function openTwoFactorSheet() {
         }
         await saveSetting({ twoFactorPin: pin, twoFactorEnabled: true });
         toast('Two-step verification 6-digit PIN saved & activated!', 'success');
-        renderSettingsList();
         closeSheet();
       });
     }
@@ -466,29 +473,54 @@ function openStarredSheet() {
   });
 }
 
-function downloadBackup() {
-  const url = api.backupDataUrl();
-  window.open(url, '_blank');
-  toast('Downloading account backup...', 'success');
+async function downloadBackup() {
+  if (!state.token) { toast('Please log in first'); return; }
+  toast('Preparing account backup...');
+  try {
+    const res = await fetch(api.backupDataUrl(), {
+      headers: { Authorization: `Bearer ${state.token}` }
+    });
+    if (!res.ok) throw new Error(`Export failed (${res.status})`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `dark-chat-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast('Account backup downloaded', 'success');
+  } catch (err) {
+    toast(err.message || 'Could not export account data');
+  }
 }
 
 function openAboutSheet() {
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true || window.Capacitor?.isNativePlatform?.();
   openSheet({
     title: 'About DARK CHAT',
     body: `<div class="sheet-pad center stack" style="text-align:center;align-items:center">
-      <img src="assets/logo.jpg?v=2" alt="" style="width:72px;height:72px;border-radius:20px;margin-bottom:8px">
-      <div class="title" style="font-size:20px;font-weight:700">DARK CHAT</div>
-      <div class="muted" style="font-size:13px">Version 2.4.0 (Build 2026.1)</div>
-      <div class="muted" style="font-size:13px;max-width:320px;margin-top:8px">Next-generation private messaging platform powered by real-time WebSockets and Firebase Firestore.</div>
-      <div class="stack" style="width:100%;margin-top:16px;text-align:left;gap:8px">
-        <div class="option" style="border:1px solid var(--border);border-radius:12px;padding:12px">
-          <span class="option-copy"><b>Privacy Policy</b><small>Data protection and end-to-end transport</small></span>
+      <img src="assets/logo.jpg?v=5" alt="DARK CHAT" style="width:72px;height:72px;border-radius:18px;margin-bottom:6px;border:1px solid var(--line)">
+      <div class="title" style="font-size:20px;font-weight:800">DARK CHAT</div>
+      <div class="muted" style="font-size:13px">Version 3.0.0</div>
+      <div class="muted" style="font-size:13px;max-width:320px;margin-top:6px;line-height:1.45">Private real-time messaging platform powered by WebSockets and Firebase Firestore.</div>
+      ${!standalone ? `<button type="button" class="btn btn-primary btn-sm" id="about-install-btn" style="margin-top:8px">${icon('download')} Install DARK CHAT App</button>` : ''}
+      <div class="stack" style="width:100%;margin-top:14px;text-align:left;gap:8px">
+        <div class="option" style="border:1px solid var(--line);border-radius:12px;padding:12px">
+          <span class="option-copy"><b>Privacy Policy</b><small>Data protection and private transport</small></span>
         </div>
-        <div class="option" style="border:1px solid var(--border);border-radius:12px;padding:12px">
-          <span class="option-copy"><b>Terms of Service</b><small>Standard user guidelines and community safety</small></span>
+        <div class="option" style="border:1px solid var(--line);border-radius:12px;padding:12px">
+          <span class="option-copy"><b>Terms of Service</b><small>Community safety and usage guidelines</small></span>
         </div>
       </div>
-    </div>`
+    </div>`,
+    onMount(sheet) {
+      sheet.querySelector('#about-install-btn')?.addEventListener('click', () => {
+        closeSheet();
+        emit('pwa:install');
+      });
+    }
   });
 }
 

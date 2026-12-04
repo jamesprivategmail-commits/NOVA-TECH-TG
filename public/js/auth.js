@@ -38,6 +38,16 @@ export function initAuth() {
     els.reveal.classList.add('hidden');
     emit('auth:signed-in', state.me);
   });
+  els.screen?.querySelectorAll('[data-toggle-pwd]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const input = document.getElementById(btn.dataset.togglePwd);
+      if (!input) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+      btn.innerHTML = icon(show ? 'eye-off' : 'eye');
+    });
+  });
 }
 
 function reset2faStep() {

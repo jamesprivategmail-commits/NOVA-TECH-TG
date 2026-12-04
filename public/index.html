@@ -5,18 +5,26 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>DARK CHAT</title>
 <meta name="description" content="DARK CHAT - private chats, groups, channels, statuses and updates.">
-<link rel="icon" type="image/jpeg" href="assets/logo.jpg?v=2">
-<link rel="shortcut icon" type="image/jpeg" href="assets/logo.jpg?v=2">
-<link rel="apple-touch-icon" href="assets/logo.jpg?v=2">
+<link rel="icon" type="image/png" sizes="64x64" href="favicon.png?v=5">
+<link rel="shortcut icon" href="favicon.ico?v=5">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=5">
 <link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#050505">
+<meta name="theme-color" content="#050507">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="DARK CHAT">
 <!-- Set content to your live API root including /api, e.g. /api -->
 <meta name="api-base" content="/api">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="dark light">
 <meta property="og:title" content="DARK CHAT">
 <meta property="og:description" content="Real-time messaging platform with DMs, groups, channels, statuses and posts">
-<link rel="stylesheet" href="css/app.css?v=4">
-<link rel="stylesheet" href="css/reference-upgrade.css?v=7">
+<meta property="og:image" content="icons/icon-512.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/app.css?v=8">
+<link rel="stylesheet" href="css/reference-upgrade.css?v=9">
 </head>
 <body>
 
@@ -37,7 +45,7 @@
     <symbol id="i-more-vertical" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/></symbol>
     <symbol id="i-message" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-4-.9L3 21l1.8-4.6A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5Z"/></symbol>
     <symbol id="i-message-dot" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-4-.9L3 21l1.8-4.6A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5Z"/><path d="M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01"/></symbol>
-    <symbol id="i-status" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="0 0 0 0" /><path d="M12 3a9 9 0 0 1 0 18" opacity=".45"/></symbol>
+    <symbol id="i-status" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18" opacity=".45"/></symbol>
     <symbol id="i-updates" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9h10M7 13h6"/></symbol>
     <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z"/></symbol>
     <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></symbol>
@@ -77,6 +85,7 @@
     <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 7.7-1.7"/></symbol>
     <symbol id="i-logout" viewBox="0 0 24 24"><path d="M15 4h3.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H15"/><path d="M10 8l-4 4 4 4M6 12h10"/></symbol>
     <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M9.9 5.2A10.4 10.4 0 0 1 12 5c6 0 9.5 7 9.5 7a17.6 17.6 0 0 1-3.3 4.4"/><path d="M6.6 6.6C4 8.4 2.5 12 2.5 12S6 19 12 19a9.6 9.6 0 0 0 4.3-1"/><path d="m3 3 18 18"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16h.01"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14-4.5L4 8"/><path d="M4 5v3.5h3.5"/><path d="M4 13a8 8 0 0 0 14 4.5L20 16"/><path d="M20 19v-3.5h-3.5"/></symbol>
     <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5"/><path d="M14 11a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.5-1.5"/></symbol>
@@ -96,6 +105,11 @@
   </defs>
 </svg>
 
+<div id="offline-banner" class="offline-banner hidden" role="status">
+  <svg class="icon"><use href="#i-wifi-off"></use></svg>
+  <span>You are offline — messages will reconnect automatically</span>
+</div>
+
 <!-- ============================================================= -->
 <!-- AUTH                                                          -->
 <!-- ============================================================= -->
@@ -103,10 +117,10 @@
   <div class="auth-bg" aria-hidden="true"></div>
   <div class="auth-card">
     <div class="auth-brand">
-      <img src="assets/logo.jpg?v=2" alt="" class="auth-logo">
+      <img src="assets/logo.jpg?v=5" alt="DARK CHAT logo" class="auth-logo">
       <div>
         <div class="auth-title">DARK CHAT</div>
-        <div class="auth-sub">Message your people, your way.</div>
+        <div class="auth-sub">Private, encrypted real-time messaging.</div>
       </div>
     </div>
 
@@ -127,7 +141,12 @@
       </label>
       <label class="field">
         <span class="field-label">Password</span>
-        <input type="password" id="signup-password" placeholder="At least 6 characters" minlength="6" required autocomplete="new-password">
+        <div class="input-wrap">
+          <input type="password" id="signup-password" placeholder="At least 6 characters" minlength="6" required autocomplete="new-password">
+          <button type="button" class="pwd-toggle" data-toggle-pwd="signup-password" aria-label="Show password">
+            <svg class="icon"><use href="#i-eye"></use></svg>
+          </button>
+        </div>
       </label>
       <button type="submit" class="btn btn-primary btn-block" id="signup-submit">Create my DARK CHAT ID</button>
     </form>
@@ -140,19 +159,27 @@
         </label>
         <label class="field">
           <span class="field-label">Password</span>
-          <input type="password" id="login-password" placeholder="Your password" required autocomplete="current-password">
+          <div class="input-wrap">
+            <input type="password" id="login-password" placeholder="Your password" required autocomplete="current-password">
+            <button type="button" class="pwd-toggle" data-toggle-pwd="login-password" aria-label="Show password">
+              <svg class="icon"><use href="#i-eye"></use></svg>
+            </button>
+          </div>
         </label>
       </div>
-      <div id="login-2fa-section" class="hidden stack" style="margin-top:4px;margin-bottom:8px">
-        <div style="font-size:13px;line-height:1.4;color:var(--text);background:rgba(255,255,255,0.06);padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.1)">
-          🔒 <b>Two-Step Verification</b><br>
-          <span class="muted" style="font-size:12px">Enter the 6-digit security PIN for this account.</span>
+      <div id="login-2fa-section" class="hidden stack twofa-wrap">
+        <div class="twofa-card">
+          <div class="twofa-card-head">
+            <svg class="icon"><use href="#i-lock"></use></svg>
+            <b>Two-Step Verification</b>
+          </div>
+          <span class="muted">Enter the 6-digit security PIN for this account.</span>
         </div>
-        <label class="field" style="margin-top:8px">
+        <label class="field">
           <span class="field-label">6-Digit Security PIN</span>
           <input type="password" id="login-2fa-pin" placeholder="••••••" maxlength="6" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code">
         </label>
-        <button type="button" class="btn btn-ghost btn-sm" id="login-2fa-back" style="align-self:flex-start">← Back</button>
+        <button type="button" class="btn btn-ghost btn-sm twofa-back" id="login-2fa-back">Back</button>
       </div>
       <button type="submit" class="btn btn-primary btn-block" id="login-submit">Log in</button>
     </form>
@@ -173,9 +200,13 @@
   <section class="screen screen-list active" id="screen-chats" data-screen="chats" aria-label="Chats">
     <header class="header">
       <div class="header-left">
+        <button class="icon-btn" id="menu-btn" aria-label="Open menu" aria-expanded="false" aria-controls="side-drawer" title="Menu">
+          <svg class="icon"><use href="#i-menu"></use></svg>
+        </button>
         <button class="icon-btn back-btn hidden" id="archive-back-btn" aria-label="Back to all chats" title="Back to all chats">
           <svg class="icon"><use href="#i-arrow-left"></use></svg>
         </button>
+        <img src="assets/logo.jpg?v=5" alt="" class="header-brand-logo">
         <div>
           <div class="header-title">DARK CHAT</div>
         </div>
@@ -183,6 +214,10 @@
       <div class="header-actions">
         <button class="icon-btn hidden" id="admin-btn" aria-label="Admin panel" title="Admin panel">
           <svg class="icon"><use href="#i-shield"></use></svg>
+        </button>
+        <button class="icon-btn" id="notifications-btn" aria-label="Notifications" title="Notifications">
+          <svg class="icon"><use href="#i-bell"></use></svg>
+          <span class="badge hidden" id="notif-badge">0</span>
         </button>
         <button class="icon-btn" id="header-updates-btn" aria-label="Updates" title="Updates">
           <svg class="icon"><use href="#i-updates"></use></svg>
@@ -413,7 +448,7 @@
             <textarea id="composer-input" class="composer-input" rows="1" placeholder="Message" aria-label="Message" autocomplete="off"></textarea>
           </div>
           <div class="composer-right-controls">
-            <button type="button" class="composer-icon-btn" id="composer-sticker" aria-label="Stickers" title="Stickers"><span aria-hidden="true">🎨</span></button>
+            <button type="button" class="composer-icon-btn" id="composer-sticker" aria-label="Stickers" title="Stickers"><svg class="icon"><use href="#i-smile"></use></svg></button>
             <button type="button" class="composer-icon-btn" id="composer-voice" aria-label="Record voice note" title="Record voice note"><svg class="icon"><use href="#i-mic"></use></svg></button>
           </div>
         </div>
@@ -478,14 +513,19 @@
     </div>
   </div>
 
-  <!-- BOTTOM NAV -->
+  <!-- BOTTOM NAV (Mobile Floating Pill / Desktop Left Rail) -->
   <nav class="bottom-nav" aria-label="Primary">
+    <div class="nav-brand-rail" aria-hidden="true">
+      <img src="assets/logo.jpg?v=5" alt="DARK CHAT">
+    </div>
     <button class="nav" data-tab="status"><svg class="icon"><use href="#i-status"></use></svg><small>Status</small></button>
     <button class="nav" data-tab="discover"><svg class="icon"><use href="#i-users"></use></svg><small>Contacts</small></button>
     <button class="nav active" data-tab="chats"><svg class="icon"><use href="#i-message-dot"></use></svg><small>Chats</small><span class="nav-dot hidden" id="nav-dot-chats"></span></button>
+    <button class="nav" data-tab="posts"><svg class="icon"><use href="#i-updates"></use></svg><small>Updates</small></button>
     <button class="nav" data-tab="profile"><svg class="icon"><use href="#i-settings"></use></svg><small>Settings</small></button>
   </nav>
 </div>
+
 <aside class="side-drawer" id="side-drawer" aria-label="Account menu" aria-hidden="true">
   <div class="drawer-scrim" id="drawer-scrim"></div>
   <div class="drawer-panel">
@@ -498,17 +538,25 @@
       <button class="drawer-row hidden" id="drawer-admin"><span class="drawer-row-icon red"><svg class="icon"><use href="#i-shield"></use></svg></span><span>Admin Panel</span></button>
       <button class="drawer-row" data-drawer-tab="profile"><span class="drawer-row-icon pink"><svg class="icon"><use href="#i-user"></use></svg></span><span>My Profile</span></button>
       <button class="drawer-row" id="drawer-saved"><span class="drawer-row-icon blue"><svg class="icon"><use href="#i-bookmark"></use></svg></span><span>Saved Messages</span></button>
-      <button class="drawer-row" data-drawer-filter="archived"><span class="drawer-row-icon yellow"><svg class="icon"><use href="#i-bookmark"></use></svg></span><span>Archived Chats</span></button>
+      <button class="drawer-row" data-drawer-filter="archived"><span class="drawer-row-icon yellow"><svg class="icon"><use href="#i-archive"></use></svg></span><span>Archived Chats</span></button>
       <button class="drawer-row" data-drawer-tab="discover"><span class="drawer-row-icon orange"><svg class="icon"><use href="#i-users"></use></svg></span><span>Contacts</span></button>
       <button class="drawer-row" id="drawer-calls"><span class="drawer-row-icon green"><svg class="icon"><use href="#i-phone"></use></svg></span><span>Calls</span></button>
     </div>
-    <div class="drawer-group"><span class="drawer-section-label">Dark Chat</span>
+    <div class="drawer-group"><span class="drawer-section-label">DARK CHAT</span>
       <button class="drawer-row" data-drawer-tab="status"><span class="drawer-row-icon cyan"><svg class="icon"><use href="#i-status"></use></svg></span><span>Status</span></button>
       <button class="drawer-row" data-drawer-tab="posts"><span class="drawer-row-icon purple"><svg class="icon"><use href="#i-updates"></use></svg></span><span>Updates</span></button>
+      <button class="drawer-row hidden" id="drawer-install"><span class="drawer-row-icon red"><svg class="icon"><use href="#i-download"></use></svg></span><span>Install App</span></button>
     </div>
-    <button class="drawer-settings" id="drawer-settings"><svg class="icon"><use href="#i-settings"></use></svg><span>Settings</span></button>
+    <div class="drawer-footer">
+      <button class="drawer-settings" id="drawer-settings"><svg class="icon"><use href="#i-settings"></use></svg><span>Settings</span></button>
+      <div class="drawer-version">
+        <img src="assets/logo.jpg?v=5" alt="" class="drawer-version-logo">
+        <span>DARK CHAT · v3.0</span>
+      </div>
+    </div>
   </div>
 </aside>
+
 <!-- ============================================================= -->
 <!-- OVERLAYS                                                      -->
 <!-- ============================================================= -->

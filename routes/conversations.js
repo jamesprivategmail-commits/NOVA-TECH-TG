@@ -164,18 +164,29 @@ router.post('/join', async (req, res) => {
     const { inviteCode } = req.body;
     if (!inviteCode) return res.status(400).json({ error: 'Invite code is required' });
 
-    // Find conversation by invite_code
-    const { getFirestore, collection, query, where, getDocs } = require('firebase/firestore');
-    const { ensureInit } = require('../db/firebase');
-    const db = await ensureInit();
-    const q = query(
-      collection(db, 'conversations'),
-      where('invite_code', '==', inviteCode.trim().toUpperCase())
-    );
-    const snap = await getDocs(q);
-    if (snap.empty) return res.status(404).json({ error: 'Invalid invite code' });
+    const normalizedCode = inviteCode.trim().toUpperCase();
+    const cacheStore = require('../db/cacheStore');
+    let conv = cacheStore.getAllConversations().find(
+      (c) => String(c.invite_code || '').toUpperCase() === normalizedCode
+    ) || null;
 
-    const conv = snap.docs[0].data();
+    if (!conv) {
+      const { collection, query, where, getDocs } = require('firebase/firestore');
+      const { ensureInit } = require('../db/firebase');
+      const db = await ensureInit();
+      if (db) {
+        const q = query(
+          collection(db, 'conversations'),
+          where('invite_code', '==', normalizedCode)
+        );
+        const snap = await getDocs(q);
+        if (!snap.empty) {
+          conv = snap.docs[0].data();
+        }
+      }
+    }
+    if (!conv) return res.status(404).json({ error: 'Invalid invite code' });
+
     await addConversationMember(conv.id, req.user.id, 'member');
     res.json({ conversation: conv });
   } catch (err) {
@@ -243,9 +254,10 @@ router.delete('/:id/members/:userId', async (req, res) => {
 
     const isSelf = String(req.user.id) === targetUserId;
     if (!isSelf && !canActOnTarget(conv, req.user.id, targetUserId, conv.type === 'channel' ? 'can_ban_subscribers' : 'can_kick')) return res.status(403).json({ error: 'You do not have permission to remove that member' });
+    const actorRole = roleFor(conv, req.user.id);
     const targetRole = conv.members?.[targetUserId]?.role || (conv.owner_id === targetUserId ? 'owner' : 'member');
     if (targetRole === 'owner' && isSelf) return res.status(400).json({ error: 'Transfer ownership before leaving' });
-    if (targetRole === 'owner' && role !== 'owner') return res.status(403).json({ error: 'Admins cannot remove the owner' });
+    if (targetRole === 'owner' && actorRole !== 'owner') return res.status(403).json({ error: 'Admins cannot remove the owner' });
     if (targetRole === 'owner') {
       const successor = Object.entries(conv.members || {})
         .filter(([id, member]) => id !== targetUserId && ['admin', 'member'].includes(member.role) && (conv.member_ids || []).includes(id))

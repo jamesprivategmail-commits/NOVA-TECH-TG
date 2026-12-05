@@ -1,5 +1,5 @@
 // api.js - typed fetch wrapper over /api with the JWT and error normalisation
-import { state, emit, saveToken, saveCachedMe } from './state.js';
+import { state, saveToken, saveCachedMe } from './state.js';
 
 function resolveApiBase() {
   try {
@@ -64,7 +64,6 @@ export class ApiError extends Error {
   }
 }
 
-let lastExpiredEpoch = -1;
 let sessionRecoveryPromise = null;
 
 async function verifyOrRecoverSession(failedEpoch) {
@@ -135,20 +134,10 @@ async function request(path, { method = 'GET', body, auth = true, timeout = 1200
           message === 'Account not found'
         );
 
-        if (isSessionInvalid && !suppressExpired && path !== '/auth/session') {
-          if (!_recovered && path !== '/auth/me') {
-            const recovered = await verifyOrRecoverSession(requestEpoch);
-            if (recovered === true) {
-              return request(path, { method, body, auth, timeout, retries, suppressExpired, _recovered: true });
-            }
-            if (recovered === null) {
-              throw new ApiError(message, res.status, data);
-            }
-          }
-          const justLoggedIn = state.lastLoginAt && (Date.now() - state.lastLoginAt < 5000);
-          if (!justLoggedIn && Boolean(state.me) && lastExpiredEpoch !== requestEpoch) {
-            lastExpiredEpoch = requestEpoch;
-            emit('auth:expired');
+        if (isSessionInvalid && !suppressExpired && path !== '/auth/session' && !_recovered && path !== '/auth/me') {
+          const recovered = await verifyOrRecoverSession(requestEpoch);
+          if (recovered === true) {
+            return request(path, { method, body, auth, timeout, retries, suppressExpired, _recovered: true });
           }
         }
         throw new ApiError(message, res.status, data);
@@ -175,8 +164,8 @@ export const api = {
   health: () => request('/health', { auth: false }),
 
   // auth
-  signup: (displayName, password) => request('/auth/signup', { method: 'POST', body: { displayName, password }, auth: false }),
-  login: (novaId, password, twoFactorPin = null) => request('/auth/login', { method: 'POST', body: { novaId, password, twoFactorPin }, auth: false }),
+  signup: (displayName, password) => request('/auth/signup', { method: 'POST', body: { displayName, password }, auth: false, timeout: 20000 }),
+  login: (novaId, password, twoFactorPin = null) => request('/auth/login', { method: 'POST', body: { novaId, password, twoFactorPin }, auth: false, timeout: 20000 }),
   logout: () => request('/auth/logout', { method: 'POST', body: {}, suppressExpired: true }),
   session: (opts = {}) => request('/auth/session', { auth: true, suppressExpired: true, ...opts }),
   me: (opts = {}) => request('/auth/me', opts),

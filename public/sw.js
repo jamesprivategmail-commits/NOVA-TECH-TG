@@ -1,13 +1,12 @@
 // sw.js - DARK CHAT service worker
 // Strategy: never cache API or realtime traffic; network-first for navigations
 // and app code (so a new build always wins), cache-first only for immutable assets.
-const VERSION = 'dark-chat-v16';
+const VERSION = 'dark-chat-v18';
 const PRECACHE = [
   '/',
   '/index.html',
   '/css/app.css?v=11',
   '/css/reference-upgrade.css?v=14',
-  '/js/app.js',
   '/manifest.json',
   '/assets/logo.jpg?v=5',
   '/icons/icon-192.png',
@@ -50,13 +49,17 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  // Never touch API or realtime traffic - always straight to the network.
+  // Never touch API, realtime traffic, or app JS modules - always straight to the network.
   if (url.pathname.startsWith('/api') || url.pathname.startsWith('/socket.io')) return;
+  if (url.pathname.startsWith('/js/')) {
+    event.respondWith(fetch(request, { cache: 'no-store' }));
+    return;
+  }
 
   // Navigations: network-first, fall back to cached shell when offline.
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'no-store' })
         .then((response) => {
           const copy = response.clone();
           caches.open(VERSION).then((cache) => cache.put('/index.html', copy)).catch(() => {});
@@ -79,7 +82,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // App code / styles / everything else same-origin: network-first so a new
+  // Styles / everything else same-origin: network-first so a new
   // build is never masked by a stale cache entry.
   event.respondWith(
     fetch(request)

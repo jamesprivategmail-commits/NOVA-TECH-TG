@@ -4,7 +4,7 @@ import { state, loadToken, saveToken, clearSession, on, emit, saveCachedMe, save
 import { $, avatar, toast, openSheet, closeSheet } from './ui.js';
 import { connectSocket, disconnectSocket, sendMessage } from './socket.js';
 
-import { initAuth, showAuth, hideAuth, forceLogout, logout } from './auth.js';
+import { initAuth, showAuth, hideAuth, logout } from './auth.js';
 import { initChats, refreshConversations, showChatsLoading, showChatsError, renderMeHeader, exitArchiveMode, renderChats, loadFolders, renderFolderTabs } from './chats.js';
 import { initChat, openConversation, closeConversation, scrollToMessageDeep } from './chat.js';
 import { initStatus, loadStatuses } from './status.js';
@@ -438,7 +438,6 @@ function wireEvents() {
   on('pwa:install', () => promptInstall());
   on('wallpaper:changed', () => applyActiveWallpaper());
   on('auth:signed-in', () => onSignedIn());
-  on('auth:expired', () => { disconnectSocket(); forceLogout('Your session expired - please log in again.'); });
   on('auth:logout', () => { disconnectSocket(); logout(); });
   on('me:updated', (user) => {
     renderMeHeader();
@@ -587,7 +586,7 @@ async function boot() {
 
   // Validate session before entering the app shell to prevent a flash-in followed by auto-logout
   try {
-    const res = await api.session({ retries: 1, timeout: 5000 });
+    const res = await api.session({ retries: 1, timeout: 8000 });
     if (state.sessionEpoch !== bootEpoch) return;
     if (!res?.authenticated || !res?.user) {
       clearSession();
@@ -612,7 +611,7 @@ async function boot() {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/sw.js?v=18', { updateViaCache: 'none' })
       .then((reg) => reg.update().catch(() => {}))
       .catch(() => { /* SW optional */ });
   });

@@ -43,6 +43,8 @@ export const state = {
   readAt: readJson(READ_KEY, {}),   // conversationId -> ISO timestamp
   unread: readJson(UNREAD_KEY, {}), // conversationId -> count
   searchOpen: false,
+  aiChatOpen: false,
+  aiSummary: null,
   socketReady: false,
   online: navigator.onLine !== false
 };
@@ -122,6 +124,8 @@ export function clearSession() {
   state.settings = { privacySettings: {}, blockedUserIds: [] };
   state.readAt = {};
   state.unread = {};
+  state.aiChatOpen = false;
+  state.aiSummary = null;
   writeJson(READ_KEY, {});
   writeJson(UNREAD_KEY, {});
   try {

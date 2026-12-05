@@ -204,10 +204,28 @@ function renderStatusBanner(msg = null, level = 'warning') {
   banner.innerHTML = `${icon('alert')}<span>${escapeHtml(msg)}</span>`;
 }
 
+function syncAiSummary() {
+  const active = aiState.conversations.find((c) => c.id === aiState.activeConvId) || aiState.conversations[0] || null;
+  state.aiSummary = active ? {
+    id: active.id,
+    title: active.title || 'DARK AI',
+    preview: active.last_message_preview || active.title || 'AI chat, code, ZIP & file tools',
+    model: active.model || aiState.selectedModel || aiState.defaultModel,
+    updatedAt: active.updated_at || active.created_at || null
+  } : {
+    id: null,
+    title: 'DARK AI',
+    preview: 'AI chat, code, ZIP & file tools',
+    model: aiState.selectedModel || aiState.defaultModel,
+    updatedAt: null
+  };
+  emit('ai:changed');
+}
+
 function syncHeaderUi() {
   const conv = aiState.conversations.find((c) => c.id === aiState.activeConvId);
   const titleEl = $('#ai-conv-title');
-  if (titleEl) titleEl.textContent = conv ? conv.title : 'New AI Chat';
+  if (titleEl) titleEl.textContent = conv ? conv.title : 'DARK AI';
 
   const modelId = conv?.model || aiState.selectedModel || aiState.defaultModel;
   aiState.selectedModel = modelId;
@@ -228,6 +246,7 @@ function syncHeaderUi() {
     !aiState.configured ? 'Relay API key is not configured on the server (CODEX_RELAY_API_KEY).' : null,
     'warning'
   );
+  syncAiSummary();
 }
 
 function renderSidebar() {
@@ -638,14 +657,14 @@ async function runStreamPipeline(streamFn) {
       } else if (eventName === 'status' && data?.message) {
         renderStatusBanner(data.message, data.level || 'info');
       } else if (eventName === 'error' && data) {
+        liveMsg._streaming = false;
         liveMsg.error = { message: data.message, code: data.code, unsupportedFeature: data.unsupportedFeature };
         renderMessages({ scrollBottom: true });
       } else if (eventName === 'done' && data) {
+        liveMsg._streaming = false;
         if (data.message) {
           const idx = aiState.messages.findIndex((m) => m.id === tempId);
           if (idx !== -1) aiState.messages[idx] = data.message;
-        } else {
-          liveMsg._streaming = false;
         }
         if (data.conversation) {
           const cIdx = aiState.conversations.findIndex((c) => c.id === data.conversation.id);
@@ -657,6 +676,10 @@ async function runStreamPipeline(streamFn) {
         renderMessages({ scrollBottom: true });
       }
     });
+    if (liveMsg._streaming) {
+      liveMsg._streaming = false;
+      renderMessages({ scrollBottom: true });
+    }
   } catch (err) {
     if (err.name === 'AbortError') {
       liveMsg._streaming = false;
@@ -683,14 +706,19 @@ async function handleSendPrompt() {
   if (!text && !attachments.length) return;
 
   if (!aiState.activeConvId) {
-    const created = await api.ai.createConversation({
-      model: aiState.selectedModel,
-      workspaceId: aiState.activeWorkspace?.id || null
-    });
-    aiState.conversations.unshift(created.conversation);
-    aiState.activeConvId = created.conversation.id;
-    renderSidebar();
-    syncHeaderUi();
+    try {
+      const created = await api.ai.createConversation({
+        model: aiState.selectedModel,
+        workspaceId: aiState.activeWorkspace?.id || null
+      });
+      aiState.conversations.unshift(created.conversation);
+      aiState.activeConvId = created.conversation.id;
+      renderSidebar();
+      syncHeaderUi();
+    } catch (err) {
+      toast(err.message || 'Could not start AI conversation');
+      return;
+    }
   }
 
   if (aiState.editingMsgId) {
@@ -1180,6 +1208,7 @@ async function refreshConversationsList() {
   const res = await api.ai.conversations(aiState.historyQuery);
   aiState.conversations = res.conversations || [];
   renderSidebar();
+  syncAiSummary();
 }
 
 async function refreshWorkspaces() {
@@ -1189,6 +1218,61 @@ async function refreshWorkspaces() {
   aiState.activeWorkspace = aiState.workspaces.find((w) => w.id === currentId) || aiState.workspaces[0] || null;
   syncHeaderUi();
   if (aiState.wsOpen) renderWorkspacePanel();
+}
+
+export function isAiChatOpen() {
+  return Boolean(state.aiChatOpen);
+}
+
+export function openAiChatPane() {
+  const screen = $('#screen-ai');
+  if (!screen) return;
+  state.aiChatOpen = true;
+  screen.hidden = false;
+  screen.classList.remove('hidden');
+  screen.classList.add('active');
+  document.querySelectorAll('.screen-list').forEach((s) => s.classList.add('chat-open'));
+  emit('ai:changed');
+  loadAiWorkspaceAndHistory();
+  setTimeout(() => $('#ai-input')?.focus({ preventScroll: true }), 80);
+}
+
+export function closeAiChat({ notify = true } = {}) {
+  const screen = $('#screen-ai');
+  const wasOpen = Boolean(state.aiChatOpen);
+  state.aiChatOpen = false;
+  closeMobileSidebar();
+  if (screen) {
+    screen.hidden = true;
+    screen.classList.add('hidden');
+    screen.classList.remove('active');
+  }
+  if (!state.activeConv) {
+    document.querySelectorAll('.screen-list').forEach((s) => s.classList.remove('chat-open'));
+  }
+  if (wasOpen) emit('ai:changed');
+  if (notify) emit('ai:closed');
+}
+
+export async function preloadAiSummary() {
+  try {
+    const [statusRes, convRes] = await Promise.allSettled([api.ai.status(), api.ai.conversations('')]);
+    if (statusRes.status === 'fulfilled' && statusRes.value) {
+      aiState.configured = Boolean(statusRes.value.configured);
+      if (statusRes.value.defaultModel && !aiState.selectedModel) {
+        aiState.selectedModel = statusRes.value.defaultModel;
+      }
+    }
+    if (convRes.status === 'fulfilled' && Array.isArray(convRes.value?.conversations)) {
+      aiState.conversations = convRes.value.conversations;
+      if (!aiState.activeConvId && aiState.conversations[0]) {
+        aiState.activeConvId = aiState.conversations[0].id;
+        if (aiState.conversations[0].model) aiState.selectedModel = aiState.conversations[0].model;
+      }
+      renderSidebar();
+    }
+    syncAiSummary();
+  } catch { /* non-fatal */ }
 }
 
 export async function loadAiWorkspaceAndHistory() {
@@ -1201,7 +1285,7 @@ export async function loadAiWorkspaceAndHistory() {
     }
     aiState.loadedOnce = true;
   } catch (err) {
-    toast(err.message || 'Failed to load AI Studio');
+    toast(err.message || 'Failed to load DARK AI');
   }
 }
 
@@ -1209,7 +1293,11 @@ export function initAi() {
   if (aiState.initialized) return;
   aiState.initialized = true;
 
-  $('#ai-sidebar-toggle')?.addEventListener('click', openMobileSidebar);
+  $('#ai-back-btn')?.addEventListener('click', () => closeAiChat({ notify: true }));
+  $('#ai-sidebar-toggle')?.addEventListener('click', () => {
+    if ($('#ai-sidebar')?.classList.contains('open')) closeMobileSidebar();
+    else openMobileSidebar();
+  });
   $('#ai-sidebar-close')?.addEventListener('click', closeMobileSidebar);
   $('#ai-sidebar-scrim')?.addEventListener('click', closeMobileSidebar);
 

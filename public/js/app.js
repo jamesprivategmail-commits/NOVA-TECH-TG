@@ -20,12 +20,11 @@ import { initCalls } from './calls.js';
 import { initViewport } from './viewport.js';
 import { applyActiveWallpaper } from './wallpaper.js';
 import { openSupportHub } from './support.js';
-import { initAi, loadAiWorkspaceAndHistory } from './ai.js';
+import { initAi, openAiChatPane, closeAiChat, isAiChatOpen, preloadAiSummary } from './ai.js';
 
 const SCREENS = {
   chats: '#screen-chats',
   status: '#screen-status',
-  ai: '#screen-ai',
   posts: '#screen-posts',
   discover: '#screen-discover',
   profile: '#screen-profile',
@@ -93,6 +92,9 @@ function wireInstallPrompt() {
 
 export function showTab(name) {
   if (!SCREENS[name]) return;
+  if (name !== 'chats' && isAiChatOpen()) {
+    closeAiChat({ notify: false });
+  }
   currentTab = name;
   Object.entries(SCREENS).forEach(([key, sel]) => {
     const el = $(sel);
@@ -105,10 +107,6 @@ export function showTab(name) {
   emit('tab:show', name);
 
   // Lazy-load data only on tab view
-  if (name === 'ai') {
-    if (state.activeConv) closeConversation();
-    loadAiWorkspaceAndHistory();
-  }
   if (name === 'status') loadStatuses();
   if (name === 'posts') loadPosts();
   if (name === 'discover') loadDiscover();
@@ -117,6 +115,19 @@ export function showTab(name) {
   if (name === 'message-requests') loadMessageRequests();
   loadedTabs.add(name);
   updateLayout();
+}
+
+function openAiAssistant() {
+  showTab('chats');
+  if (isPostDetailOpen()) closePostDetail();
+  if (state.activeConv) closeConversation();
+  const screen = $('#screen-chat');
+  if (screen) {
+    screen.hidden = true;
+    screen.classList.remove('active');
+  }
+  history.pushState({ app: true, tab: 'chats', aiChat: true }, '', '#chats/ai');
+  openAiChatPane();
 }
 
 function applyUserProfileUpdate(updated) {
@@ -248,11 +259,13 @@ function showChatPlaceholder() {
       <div class="desktop-welcome-sub">Select a conversation from the left, start a new chat with a friend's DARK CHAT ID, or open Updates.</div>
       <div class="desktop-welcome-actions">
         <button type="button" class="btn btn-primary btn-sm" id="welcome-new-chat">New chat</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="welcome-ai">DARK AI</button>
         <button type="button" class="btn btn-ghost btn-sm" id="welcome-updates">Updates</button>
         <button type="button" class="btn btn-ghost btn-sm" id="welcome-saved">Saved Messages</button>
       </div>
     </div>`;
     $('#welcome-new-chat')?.addEventListener('click', () => document.getElementById('new-chat-btn')?.click());
+    $('#welcome-ai')?.addEventListener('click', openAiAssistant);
     $('#welcome-updates')?.addEventListener('click', () => showTab('posts'));
     $('#welcome-saved')?.addEventListener('click', () => openSavedMessages());
   }
@@ -265,11 +278,9 @@ function showChatPlaceholder() {
 function updateLayout() {
   const screen = $('#screen-chat');
   if (!screen) return;
-  if (currentTab === 'ai') {
-    if (!state.activeConv) {
-      screen.hidden = true;
-      screen.classList.remove('active');
-    }
+  if (isAiChatOpen()) {
+    screen.hidden = true;
+    screen.classList.remove('active');
     return;
   }
   if (state.activeConv) return; // chat module controls visibility
@@ -307,7 +318,8 @@ async function onSignedIn({ keepTab = false } = {}) {
     loadFriendsData(),
     loadMessageRequests(),
     loadProfileSettings().then(() => applyActiveWallpaper()),
-    refreshUnread()
+    refreshUnread(),
+    preloadAiSummary()
   ]);
   applyActiveWallpaper();
 }
@@ -347,10 +359,11 @@ function wireChrome() {
     else if (tab === 'message-requests') openMessageRequestsScreen('incoming');
     else showTab(tab);
   }));
+  document.getElementById('drawer-ai')?.addEventListener('click', () => { closeDrawer(); openAiAssistant(); });
   document.getElementById('header-updates-btn')?.addEventListener('click', () => showTab('posts'));
   document.getElementById('chats-more-ai-btn')?.addEventListener('click', () => {
     document.getElementById('chats-more-menu')?.classList.add('hidden');
-    showTab('ai');
+    openAiAssistant();
   });
   document.getElementById('posts-back-btn')?.addEventListener('click', () => showTab('chats'));
   document.getElementById('archive-back-btn')?.addEventListener('click', () => exitArchiveMode());
@@ -393,6 +406,10 @@ function wireChrome() {
   window.addEventListener('popstate', (event) => {
     if (event.state?.app && isPostDetailOpen()) {
       closePostDetail();
+      return;
+    }
+    if (event.state?.app && isAiChatOpen()) {
+      closeAiChat({ notify: true });
       return;
     }
     if (event.state?.app && state.activeConv) {
@@ -453,13 +470,17 @@ function wireEvents() {
   on('support:open', (opts) => openSupportHub(opts || {}));
   on('admin:open', () => openAdminPanel());
   on('admin:open-panel', () => openAdminPanel());
+  on('ai:open', openAiAssistant);
+  on('ai:closed', updateLayout);
   on('chat:open', (conv) => {
+    if (isAiChatOpen()) closeAiChat({ notify: false });
     showTab(currentTab === 'message-requests' ? 'chats' : currentTab);
     history.pushState({ app: true, tab: currentTab, chat: true }, '', `#${currentTab}/chat`);
     openConversation(conv);
   });
   on('chat:open-and-scroll', async ({ conv, messageId } = {}) => {
     if (!conv) return;
+    if (isAiChatOpen()) closeAiChat({ notify: false });
     showTab('chats');
     history.pushState({ app: true, tab: 'chats', chat: true }, '', '#chats/chat');
     await openConversation(conv, { skipScrollToEnd: Boolean(messageId) });

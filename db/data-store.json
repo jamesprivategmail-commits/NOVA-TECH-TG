@@ -19653,8 +19653,8 @@
       "is_banned": false,
       "ban_reason": null,
       "created_at": "2026-12-04T23:07:44.985Z",
-      "updated_at": "2026-12-05T05:18:59.312Z",
-      "last_seen": "2026-12-05T05:18:59.312Z"
+      "updated_at": "2026-12-05T07:32:17.443Z",
+      "last_seen": "2026-12-05T07:32:17.443Z"
     }
   },
   "conversations": {
@@ -30977,5 +30977,17 @@
       }
     ]
   },
-  "message_reminders": {}
+  "message_reminders": {},
+  "ai_conversations": {},
+  "ai_messages": {},
+  "ai_workspaces": {
+    "aiw_1796455748570_1635a30b": {
+      "id": "aiw_1796455748570_1635a30b",
+      "user_id": "u_admin_primary",
+      "name": "Default Workspace",
+      "files": {},
+      "created_at": "2026-12-05T07:29:08.569Z",
+      "updated_at": "2026-12-05T07:29:08.569Z"
+    }
+  }
 }

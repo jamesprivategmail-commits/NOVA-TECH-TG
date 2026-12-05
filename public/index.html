@@ -24,7 +24,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/app.css?v=11">
-<link rel="stylesheet" href="css/reference-upgrade.css?v=13">
+<link rel="stylesheet" href="css/reference-upgrade.css?v=14">
 </head>
 <body>
 
@@ -582,20 +582,20 @@
     </form>
   </section>
 
-  <!-- AI ASSISTANT -->
-  <section class="screen ai-screen" id="screen-ai" data-screen="ai" aria-label="AI Assistant" hidden>
+  <!-- AI ASSISTANT (Chat Pane just like DARK PAIR) -->
+  <section class="screen chat-screen ai-screen hidden" id="screen-ai" data-screen="ai" aria-label="DARK AI" hidden>
     <div class="ai-sidebar-scrim hidden" id="ai-sidebar-scrim"></div>
     <aside class="ai-sidebar" id="ai-sidebar" aria-label="AI conversation history">
       <div class="ai-sidebar-top">
         <div class="ai-sidebar-brand">
           <span class="ai-brand-badge"><svg class="icon"><use href="#i-sparkles"></use></svg></span>
-          <span>AI Studio</span>
+          <span>DARK AI Threads</span>
         </div>
         <div class="ai-sidebar-top-actions">
           <button type="button" class="btn btn-primary btn-sm" id="ai-new-chat-btn" title="New AI conversation">
             <svg class="icon"><use href="#i-plus"></use></svg><span>New</span>
           </button>
-          <button type="button" class="icon-btn ai-mobile-only" id="ai-sidebar-close" aria-label="Close history">
+          <button type="button" class="icon-btn" id="ai-sidebar-close" aria-label="Close history">
             <svg class="icon"><use href="#i-x"></use></svg>
           </button>
         </div>
@@ -615,11 +615,12 @@
     <div class="ai-main">
       <header class="ai-header">
         <div class="ai-header-left">
-          <button type="button" class="icon-btn" id="ai-sidebar-toggle" aria-label="Conversation history" title="History">
-            <svg class="icon"><use href="#i-menu"></use></svg>
+          <button type="button" class="icon-btn back" id="ai-back-btn" aria-label="Back to chats" title="Back">
+            <svg class="icon"><use href="#i-arrow-left"></use></svg>
           </button>
+          <span class="ai-header-avatar" aria-hidden="true"><svg class="icon"><use href="#i-sparkles"></use></svg></span>
           <button type="button" class="ai-title-btn" id="ai-conv-title-btn" title="Click to rename conversation">
-            <span class="ai-conv-title truncate" id="ai-conv-title">New AI Chat</span>
+            <span class="ai-conv-title truncate" id="ai-conv-title">DARK AI</span>
             <svg class="icon ai-title-edit-ico"><use href="#i-edit"></use></svg>
           </button>
         </div>
@@ -634,7 +635,10 @@
             <span class="ai-ws-btn-label">Workspace</span>
             <span class="ai-ws-badge" id="ai-ws-count">0</span>
           </button>
-          <button type="button" class="icon-btn ai-mobile-only" id="ai-new-chat-top-btn" aria-label="New AI chat" title="New AI chat">
+          <button type="button" class="icon-btn" id="ai-sidebar-toggle" aria-label="AI threads history" title="AI Threads">
+            <svg class="icon"><use href="#i-clock"></use></svg>
+          </button>
+          <button type="button" class="icon-btn" id="ai-new-chat-top-btn" aria-label="New AI thread" title="New AI Thread">
             <svg class="icon"><use href="#i-plus"></use></svg>
           </button>
         </div>
@@ -751,7 +755,6 @@
     <button class="nav" data-tab="status"><span class="nav-pill"><svg class="icon"><use href="#i-status"></use></svg><small>Status</small></span></button>
     <button class="nav" data-tab="discover"><span class="nav-pill"><svg class="icon"><use href="#i-users"></use></svg><small>Contacts</small></span></button>
     <button class="nav active" data-tab="chats"><span class="nav-pill"><svg class="icon"><use href="#i-message-dot"></use></svg><small>Chats</small><span class="nav-dot hidden" id="nav-dot-chats"></span></span></button>
-    <button class="nav" data-tab="ai"><span class="nav-pill"><svg class="icon"><use href="#i-sparkles"></use></svg><small>AI</small></span></button>
     <button class="nav" data-tab="posts"><span class="nav-pill"><svg class="icon"><use href="#i-updates"></use></svg><small>Updates</small></span></button>
     <button class="nav" data-tab="profile"><span class="nav-pill"><svg class="icon"><use href="#i-settings"></use></svg><small>Settings</small></span></button>
   </nav>
@@ -776,7 +779,7 @@
       <button class="drawer-row" id="drawer-calls"><span class="drawer-row-icon green"><svg class="icon"><use href="#i-phone"></use></svg></span><span>Calls</span></button>
     </div>
     <div class="drawer-group"><span class="drawer-section-label">DARK CHAT</span>
-      <button class="drawer-row" data-drawer-tab="ai"><span class="drawer-row-icon purple"><svg class="icon"><use href="#i-sparkles"></use></svg></span><span>AI Assistant</span></button>
+      <button class="drawer-row" id="drawer-ai"><span class="drawer-row-icon purple"><svg class="icon"><use href="#i-sparkles"></use></svg></span><span>DARK AI</span></button>
       <button class="drawer-row" data-drawer-tab="status"><span class="drawer-row-icon cyan"><svg class="icon"><use href="#i-status"></use></svg></span><span>Status</span></button>
       <button class="drawer-row" data-drawer-tab="posts"><span class="drawer-row-icon purple"><svg class="icon"><use href="#i-updates"></use></svg></span><span>Updates</span></button>
       <button class="drawer-row" id="drawer-support"><span class="drawer-row-icon blue"><svg class="icon"><use href="#i-help"></use></svg></span><span>Help &amp; Support</span></button>

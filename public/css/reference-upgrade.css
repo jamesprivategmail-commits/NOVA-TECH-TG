@@ -926,7 +926,7 @@ body.theme-light .message:not(.own) .bubble {
     border: 1px solid var(--line);
     border-radius: 999px;
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     align-items: center;
     justify-items: stretch;
     gap: 0;
@@ -2724,8 +2724,30 @@ body.theme-light .voice-preview-bar-item.active {
 }
 
 /* ==========================================================================
-   AI ASSISTANT STUDIO
+   AI ASSISTANT CHAT PANE & WORKSPACE
    ========================================================================== */
+.ai-entry-avatar,
+.ai-header-avatar {
+  background: linear-gradient(135deg, rgba(255, 59, 69, 0.24), rgba(140, 82, 255, 0.24)) !important;
+  border: 1px solid rgba(255, 59, 69, 0.35);
+  color: #ff6b74;
+  display: grid;
+  place-items: center;
+}
+.ai-entry-avatar .icon {
+  width: 22px;
+  height: 22px;
+}
+.ai-header-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  flex: 0 0 34px;
+}
+.ai-header-avatar .icon {
+  width: 17px;
+  height: 17px;
+}
 .ai-screen {
   position: relative;
   display: flex;
@@ -2743,15 +2765,30 @@ body.theme-light .voice-preview-bar-item.active {
   }
 }
 .ai-sidebar {
-  width: 280px;
-  flex: 0 0 280px;
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: min(300px, 86vw);
   background: var(--surface);
   border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  z-index: 25;
+  z-index: 30;
+  transform: translateX(-104%);
+  transition: transform 0.2s ease;
+  box-shadow: 12px 0 32px rgba(0, 0, 0, 0.45);
+}
+.ai-sidebar.open {
+  transform: translateX(0);
+}
+.ai-sidebar-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.52);
+  z-index: 28;
 }
 .ai-sidebar-top {
   padding: calc(12px + var(--safe-t)) 12px 10px;
@@ -3657,40 +3694,19 @@ body.theme-light .voice-preview-bar-item.active {
 .ai-mobile-only {
   display: none;
 }
-@media (min-width: 900px) {
-  #ai-sidebar-toggle {
-    display: none;
-  }
-}
 @media (max-width: 899px) {
   .ai-mobile-only {
     display: inline-flex;
   }
-  .ai-sidebar {
-    position: fixed;
-    top: 0;
-    left: 0;
-    bottom: 0;
-    transform: translateX(-100%);
-    transition: transform 0.2s ease;
-  }
-  .ai-sidebar.open {
-    transform: translateX(0);
-  }
-  .ai-sidebar-scrim {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.55);
-    z-index: 24;
-  }
   .ai-workspace-panel {
-    position: fixed;
+    position: absolute;
     inset: 0;
     width: 100%;
     flex: none;
+    z-index: 32;
   }
   .ai-composer-wrap {
-    padding-bottom: calc(84px + var(--safe-b, 0px));
+    padding-bottom: calc(12px + var(--safe-b, 0px));
   }
   .ai-ws-btn-label {
     display: none;

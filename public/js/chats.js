@@ -183,6 +183,7 @@ export function initChats() {
   els.updatesBtn?.addEventListener('click', () => emit('tab:show', 'posts'));
 
   on('conversations:changed', () => { renderFolderTabs(); renderChats(); updateChatsNavDot(); });
+  on('ai:changed', () => renderChats());
   on('folders:refresh', loadFolders);
   on('friends:changed', () => renderRequestsStrip());
   on('message-requests:changed', () => { renderRequestsStrip(); syncChatsMoreBadge(); });
@@ -197,6 +198,7 @@ export function initChats() {
     els.list?.querySelectorAll('[data-conv]').forEach((row) => {
       row.classList.toggle('active-chat', conv && row.dataset.conv === String(conv.id));
     });
+    els.list?.querySelectorAll('[data-ai-chat]').forEach((row) => row.classList.remove('active-chat'));
   });
   on('call:group:active-updated', (payload) => {
     state.activeCalls = state.activeCalls || {};
@@ -414,11 +416,55 @@ export function syncArchiveUi() {
   }
 }
 
+function shouldShowDarkAiEntry() {
+  if (state.filter === 'archived') return false;
+  const fId = String(state.activeFolderId || state.filter || 'all');
+  if (fId !== 'all' && fId !== 'personal') return false;
+  const term = (els.search?.value || '').trim().toLowerCase();
+  if (!term) return true;
+  const summary = state.aiSummary || {};
+  const hay = [
+    'dark ai',
+    'ai assistant',
+    'codex',
+    summary.title,
+    summary.preview,
+    summary.model
+  ].filter(Boolean).join(' ').toLowerCase();
+  return hay.includes(term);
+}
+
+function darkAiRowHtml() {
+  if (!shouldShowDarkAiEntry()) return '';
+  const summary = state.aiSummary || {};
+  const preview = summary.preview || (summary.title && summary.title !== 'New AI Chat' ? summary.title : 'AI chat, code, ZIP & file tools');
+  const model = summary.model || 'gpt-6-sol';
+  const timeText = summary.updatedAt ? timeAgo(summary.updatedAt) : '';
+  const isActive = Boolean(state.aiChatOpen);
+  return `<button type="button" class="chat-row${isActive ? ' active-chat' : ''}" id="ai-chat-entry" data-ai-chat="true">
+    <span class="avatar-wrap">
+      <span class="avatar ai-entry-avatar">${icon('sparkles')}</span>
+    </span>
+    <span class="chat-info">
+      <span class="chat-top">
+        <span class="pin-flag">${icon('pin')}</span>
+        <span class="chat-name truncate">DARK AI ${verifyBadge(true)}</span>
+        <span class="chat-time">${escapeHtml(timeText)}</span>
+      </span>
+      <span class="chat-bottom">
+        <span class="chat-preview"><span class="truncate">${escapeHtml(preview)}</span></span>
+      </span>
+      <span class="chat-meta-inline">AI Assistant · ${escapeHtml(model)}</span>
+    </span>
+  </button>`;
+}
+
 export function renderChats() {
   if (!els.list) return;
   syncArchiveUi();
   const list = filteredConversations();
   const isArchived = state.filter === 'archived';
+  const aiEntryHtml = darkAiRowHtml();
   const archiveEntry = isArchived ? '' : `<button class="archived-entry" id="archived-entry" type="button">
     <span class="archived-entry-icon"><svg class="icon"><use href="#i-archive"></use></svg></span>
     <span class="archived-entry-copy"><b>Archived Chats</b><small>View archived conversations</small></span>
@@ -430,7 +476,7 @@ export function renderChats() {
     </button>
   </div>` : '';
 
-  if (!state.conversations.length) {
+  if (!state.conversations.length && !aiEntryHtml) {
     const emptyHtml = archiveBackBanner + archiveEntry + emptyState({
       iconName: 'message',
       title: 'No conversations yet',
@@ -444,7 +490,7 @@ export function renderChats() {
     wireArchiveButtons();
     return;
   }
-  if (!list.length) {
+  if (!list.length && !aiEntryHtml) {
     const archivedEmpty = state.filter === 'archived';
     const unreadEmpty = state.activeFolderId === 'unread';
     const emptyHtml = archiveBackBanner + archiveEntry + emptyState({
@@ -459,11 +505,12 @@ export function renderChats() {
     wireArchiveButtons();
     return;
   }
-  const nextHtml = archiveBackBanner + archiveEntry + list.map(conversationRow).join('');
+  const nextHtml = archiveBackBanner + archiveEntry + aiEntryHtml + list.map(conversationRow).join('');
   if (els.list._renderedHtml !== nextHtml) {
     els.list.innerHTML = nextHtml;
     els.list._renderedHtml = nextHtml;
     wireArchiveButtons();
+    els.list.querySelector('[data-ai-chat]')?.addEventListener('click', () => emit('ai:open'));
     els.list.querySelectorAll('[data-conv]').forEach((row) => {
       row.addEventListener('click', () => {
         const conv = state.conversations.find((c) => c.id === row.dataset.conv);

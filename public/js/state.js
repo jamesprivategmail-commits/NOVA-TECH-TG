@@ -20,6 +20,7 @@ function writeJson(key, value) {
 
 export const state = {
   token: null,
+  sessionEpoch: 0,
   me: readJson(ME_KEY, null),
   conversations: readJson(CONVS_KEY, []),
   activeConv: null,
@@ -46,6 +47,14 @@ export const state = {
   online: navigator.onLine !== false
 };
 
+export function isValidJwtFormat(token) {
+  if (typeof token !== 'string') return false;
+  const trimmed = token.trim();
+  if (!trimmed || trimmed === 'null' || trimmed === 'undefined') return false;
+  const parts = trimmed.split('.');
+  return parts.length === 3 && parts.every((p) => p.length > 0);
+}
+
 export function saveCachedMe(me) {
   state.me = me;
   if (me) writeJson(ME_KEY, me);
@@ -61,20 +70,36 @@ export function saveCachedConversations(convs) {
 }
 
 export function loadToken() {
-  try { state.token = localStorage.getItem(TOKEN_KEY); } catch { state.token = null; }
+  try {
+    const raw = localStorage.getItem(TOKEN_KEY);
+    if (isValidJwtFormat(raw)) {
+      state.token = raw.trim();
+    } else {
+      state.token = null;
+      if (raw !== null) localStorage.removeItem(TOKEN_KEY);
+    }
+  } catch {
+    state.token = null;
+  }
   return state.token;
 }
 
 export function saveToken(token) {
-  state.token = token || null;
+  const valid = isValidJwtFormat(token) ? token.trim() : null;
+  if (valid !== state.token) {
+    state.sessionEpoch += 1;
+  }
+  state.token = valid;
   try {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
+    if (valid) localStorage.setItem(TOKEN_KEY, valid);
     else localStorage.removeItem(TOKEN_KEY);
   } catch { /* ignore */ }
 }
 
 export function clearSession() {
-  saveToken(null);
+  state.sessionEpoch += 1;
+  state.token = null;
+  try { localStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
   saveCachedMe(null);
   saveCachedConversations([]);
   state.me = null;

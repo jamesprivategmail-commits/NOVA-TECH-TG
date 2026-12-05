@@ -1,7 +1,7 @@
 // sw.js - DARK CHAT service worker
 // Strategy: never cache API or realtime traffic; network-first for navigations
 // and app code (so a new build always wins), cache-first only for immutable assets.
-const VERSION = 'dark-chat-v11';
+const VERSION = 'dark-chat-v12';
 const PRECACHE = [
   '/',
   '/index.html',

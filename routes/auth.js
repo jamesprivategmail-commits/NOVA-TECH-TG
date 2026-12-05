@@ -35,6 +35,7 @@ function setSessionCookie(req, res, token) {
     httpOnly: true,
     sameSite: secure ? 'none' : 'lax',
     secure,
+    partitioned: secure,
     path: '/',
     maxAge: 30 * 24 * 60 * 60 * 1000
   });
@@ -100,9 +101,12 @@ router.post('/login', async (req, res) => {
 
     const rawIdentifier = String(novaId).trim();
     const cleanId = rawIdentifier.toUpperCase();
-    let user = await getUserByNovaId(cleanId);
-    if (!user && rawIdentifier.includes('@')) {
+    let user = null;
+    if (rawIdentifier.includes('@')) {
       user = await getUserByEmail(rawIdentifier);
+    }
+    if (!user) {
+      user = await getUserByNovaId(cleanId);
     }
     if (!user) return res.status(401).json({ error: 'Wrong DARK CHAT ID, email, or password' });
 
@@ -143,7 +147,7 @@ router.post('/login', async (req, res) => {
 // POST /api/auth/logout
 router.post('/logout', (req, res) => {
   const secure = isSecureRequest(req);
-  res.clearCookie('dc_session', { path: '/', sameSite: secure ? 'none' : 'lax', secure });
+  res.clearCookie('dc_session', { path: '/', sameSite: secure ? 'none' : 'lax', secure, partitioned: secure });
   res.json({ ok: true });
 });
 
@@ -155,7 +159,7 @@ router.get('/me', requireAuth, async (req, res) => {
     const token = sign(user);
     setSessionCookie(req, res, token);
     const friendsCount = await getFriendsCount(user.id);
-    res.json({ user: publicUser(user, { friendsCount }) });
+    res.json({ token, user: publicUser(user, { friendsCount }) });
   } catch (err) {
     console.error('Me error:', err);
     res.status(500).json({ error: 'Failed to retrieve profile' });

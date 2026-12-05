@@ -167,11 +167,13 @@ module.exports = {
     if (!novaId) return null;
     const clean = String(novaId).trim().toUpperCase();
     const normalized = clean.replace(/[\s()-]/g, '');
+    const strippedPlus = normalized.replace(/^\+/, '');
     for (const u of Object.values(store.users)) {
       if (u && u.nova_id) {
         const uClean = String(u.nova_id).trim().toUpperCase();
         const uNorm = uClean.replace(/[\s()-]/g, '');
-        if (uClean === clean || uNorm === normalized) {
+        const uStripped = uNorm.replace(/^\+/, '');
+        if (uClean === clean || uNorm === normalized || (strippedPlus.length >= 7 && uStripped === strippedPlus)) {
           return u;
         }
       }

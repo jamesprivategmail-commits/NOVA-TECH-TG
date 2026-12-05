@@ -6,7 +6,15 @@ let socket = null;
 let connecting = null;
 
 export function connectSocket() {
-  if (socket) return Promise.resolve(socket);
+  if (socket) {
+    if (state.token && socket.auth?.token !== state.token) {
+      socket.auth = { token: state.token };
+      try { socket.disconnect().connect(); } catch { /* ignore */ }
+    } else if (!socket.connected && state.token) {
+      try { socket.connect(); } catch { /* ignore */ }
+    }
+    return Promise.resolve(socket);
+  }
   if (connecting) return connecting;
   connecting = (async () => {
     let io;

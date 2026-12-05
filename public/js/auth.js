@@ -73,8 +73,8 @@ function switchMode(mode) {
   const login = mode === 'login';
   els.signupForm.classList.toggle('hidden', login);
   els.loginForm.classList.toggle('hidden', !login);
-  els.toLogin.classList.toggle('hidden', !login);
-  els.toSignup.classList.toggle('hidden', login);
+  els.toLogin.classList.toggle('hidden', login);
+  els.toSignup.classList.toggle('hidden', !login);
   els.reveal.classList.add('hidden');
   (login ? els.loginNovaId : els.signupName).focus();
 }
@@ -166,15 +166,11 @@ async function copyId() {
   }
 }
 
-export function showAuth() {
+export function showAuth(mode = 'signup') {
   els.screen?.classList.remove('hidden');
   $('#app')?.classList.add('hidden');
   if (els.signupForm) {
-    els.signupForm.classList.remove('hidden');
-    els.loginForm.classList.add('hidden');
-    els.reveal.classList.add('hidden');
-    els.toLogin.classList.remove('hidden');
-    els.toSignup.classList.add('hidden');
+    switchMode(mode === 'login' ? 'login' : 'signup');
   }
   showError('');
 }
@@ -185,9 +181,8 @@ export function hideAuth() {
 }
 
 export function forceLogout(message) {
-  api.logout().catch(() => {});
   clearSession();
-  showAuth();
+  showAuth('login');
   if (message) showError(message);
 }
 
@@ -195,7 +190,7 @@ export function forceLogout(message) {
 export function logout() {
   api.logout().catch(() => {});
   clearSession();
-  showAuth();
+  showAuth('login');
   toast('Logged out');
 }
 

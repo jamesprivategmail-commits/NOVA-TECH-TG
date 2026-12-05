@@ -61,10 +61,14 @@ export class ApiError extends Error {
   }
 }
 
+let lastExpiredEpoch = -1;
+
 async function request(path, { method = 'GET', body, auth = true, timeout = 12000, retries = 1 } = {}) {
+  const requestToken = auth ? state.token : null;
+  const requestEpoch = state.sessionEpoch;
   const headers = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  if (auth && state.token) headers.Authorization = `Bearer ${state.token}`;
+  if (auth && requestToken) headers.Authorization = `Bearer ${requestToken}`;
 
   let lastError = null;
   const attempts = method === 'GET' ? retries + 1 : 1;
@@ -90,12 +94,19 @@ async function request(path, { method = 'GET', body, auth = true, timeout = 1200
 
       if (!res.ok) {
         const message = (data && data.error) || `Request failed (${res.status})`;
-        const isSessionInvalid = res.status === 401 && auth && state.token && (
+        const isCurrentSession =
+          Boolean(requestToken) &&
+          requestEpoch === state.sessionEpoch &&
+          requestToken === state.token;
+        const isSessionInvalid = res.status === 401 && auth && isCurrentSession && (
           path === '/auth/me' ||
           message === 'Invalid or expired session' ||
           message === 'Account not found'
         );
-        if (isSessionInvalid) emit('auth:expired');
+        if (isSessionInvalid && lastExpiredEpoch !== requestEpoch) {
+          lastExpiredEpoch = requestEpoch;
+          emit('auth:expired');
+        }
         throw new ApiError(message, res.status, data);
       }
       return data;
@@ -123,7 +134,7 @@ export const api = {
   signup: (displayName, password) => request('/auth/signup', { method: 'POST', body: { displayName, password }, auth: false }),
   login: (novaId, password, twoFactorPin = null) => request('/auth/login', { method: 'POST', body: { novaId, password, twoFactorPin }, auth: false }),
   logout: () => request('/auth/logout', { method: 'POST', body: {} }),
-  me: () => request('/auth/me'),
+  me: (opts = {}) => request('/auth/me', opts),
   updateMe: (payload) => request('/auth/me', { method: 'PUT', body: payload }),
   lookup: (novaId) => request(`/auth/lookup/${encodeURIComponent(novaId)}`),
 

@@ -1,6 +1,6 @@
 // app.js - boot + router
 import { api } from './api.js';
-import { state, loadToken, on, emit, saveCachedMe, saveCachedConversations } from './state.js';
+import { state, loadToken, saveToken, clearSession, on, emit, saveCachedMe, saveCachedConversations } from './state.js';
 import { $, avatar, toast, openSheet, closeSheet } from './ui.js';
 import { connectSocket, disconnectSocket, sendMessage } from './socket.js';
 
@@ -522,38 +522,53 @@ async function boot() {
   initAuth();
 
   const token = loadToken();
+  const bootEpoch = state.sessionEpoch;
+  const hadCachedMe = Boolean(state.me);
+
   if (!token) {
-    showAuth();
+    // Check if an HttpOnly dc_session cookie can restore the session automatically
+    if (state.online) {
+      try {
+        const res = await api.me({ retries: 0, timeout: 4000 });
+        if (state.sessionEpoch !== bootEpoch) return;
+        if (res?.token) saveToken(res.token);
+        if (res?.user) {
+          state.me = res.user;
+          saveCachedMe(res.user);
+          await onSignedIn();
+          return;
+        }
+      } catch { /* no valid cookie session */ }
+    }
+    if (state.sessionEpoch !== bootEpoch) return;
+    showAuth(hadCachedMe ? 'login' : 'signup');
     return;
   }
 
   ensureModulesInitialized();
 
-  const hadCachedMe = Boolean(state.me);
-
-  // If we already have a cached profile, display UI IMMEDIATELY (0ms boot)
-  if (hadCachedMe) {
-    hideAuth();
-    renderMeHeader();
-    showTab('chats');
-    updateLayout();
-    connectSocket().catch(() => {});
-  }
-
-  // Validate / refresh profile and conversations in background
+  // Validate session before entering the app shell to prevent a flash-in followed by auto-logout
   try {
-    const res = await api.me();
-    state.me = res.user;
-    saveCachedMe(res.user);
-    await onSignedIn({ keepTab: Boolean(hadCachedMe) });
+    const res = await api.me({ retries: 1, timeout: 8000 });
+    if (state.sessionEpoch !== bootEpoch) return;
+    if (res?.token) saveToken(res.token);
+    if (res?.user) {
+      state.me = res.user;
+      saveCachedMe(res.user);
+    }
+    await onSignedIn();
   } catch (err) {
+    if (state.sessionEpoch !== bootEpoch) return;
     if (err?.status === 401 || err?.status === 403) {
+      clearSession();
+      showAuth('login');
       return;
     }
-    if (!state.me) {
-      showAuth();
+    // Only allow offline cached fallback on transient network/server errors
+    if (hadCachedMe && state.me) {
+      await onSignedIn();
     } else {
-      await onSignedIn({ keepTab: true });
+      showAuth('login');
     }
   }
 }

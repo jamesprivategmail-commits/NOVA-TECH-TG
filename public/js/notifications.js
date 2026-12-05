@@ -10,12 +10,10 @@ let els = {};
 export function initNotifications() {
   els = { badge: $('#notif-badge'), btn: $('#notifications-btn') };
   els.btn?.addEventListener('click', openNotifications);
-  on('auth:signed-in', () => refreshUnread());
   on('notification:new', onNewNotification);
   on('notifications:changed', () => {
     if ($('#notif-body')) loadNotifications();
   });
-  if (state.token) refreshUnread();
 }
 
 function onNewNotification(notification) {

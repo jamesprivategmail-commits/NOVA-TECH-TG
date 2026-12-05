@@ -21,6 +21,7 @@ function writeJson(key, value) {
 export const state = {
   token: null,
   sessionEpoch: 0,
+  lastLoginAt: 0,
   me: readJson(ME_KEY, null),
   conversations: readJson(CONVS_KEY, []),
   activeConv: null,
@@ -100,6 +101,7 @@ export function saveToken(token) {
 
 export function clearSession() {
   state.sessionEpoch += 1;
+  state.lastLoginAt = 0;
   state.token = null;
   try { localStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
   saveCachedMe(null);

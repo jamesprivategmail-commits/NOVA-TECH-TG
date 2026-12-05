@@ -12,7 +12,7 @@ const {
   getFriendsCount
 } = require('../db/firebase');
 const { generateNovaId, randomAvatarColor } = require('../db/idGen');
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, resolveAuthUser } = require('../middleware/auth');
 const { isAdminNovaId } = require('../middleware/admin');
 
 const router = express.Router();
@@ -149,6 +149,23 @@ router.post('/logout', (req, res) => {
   const secure = isSecureRequest(req);
   res.clearCookie('dc_session', { path: '/', sameSite: secure ? 'none' : 'lax', secure, partitioned: secure });
   res.json({ ok: true });
+});
+
+// GET /api/auth/session - soft session check on boot without 401 noise
+router.get('/session', async (req, res) => {
+  try {
+    const resolved = await resolveAuthUser(req);
+    if (!resolved || !resolved.user || resolved.banned) {
+      return res.json({ authenticated: false, user: null });
+    }
+    const token = sign(resolved.user);
+    setSessionCookie(req, res, token);
+    const friendsCount = await getFriendsCount(resolved.user.id);
+    return res.json({ authenticated: true, token, user: publicUser(resolved.user, { friendsCount }) });
+  } catch (err) {
+    console.error('Session check error:', err);
+    return res.json({ authenticated: false, user: null });
+  }
 });
 
 // GET /api/auth/me

@@ -84,25 +84,27 @@ async function requireAuth(req, res, next) {
     return res.status(401).json({ error: 'Invalid or expired session' });
   }
 
+  let user;
   try {
-    req.user = payload; // { id, novaId, displayName }
-
     // Banned or deleted accounts lose access immediately
-    const user = await getUserById(payload.id);
-    if (!user) {
-      return res.status(401).json({ error: 'Account not found' });
-    }
-    if (user.is_banned) {
-      return res.status(403).json({
-        error: user.ban_reason ? `Account banned: ${user.ban_reason}` : 'Your account has been banned.'
-      });
-    }
-    req.authUser = user;
-
-    next();
+    user = await getUserById(payload.id);
   } catch (err) {
-    return res.status(401).json({ error: 'Invalid or expired session' });
+    console.error('Auth user lookup error:', err);
+    return res.status(500).json({ error: 'Authentication check failed, please retry' });
   }
+
+  if (!user) {
+    return res.status(401).json({ error: 'Account not found' });
+  }
+  if (user.is_banned) {
+    return res.status(403).json({
+      error: user.ban_reason ? `Account banned: ${user.ban_reason}` : 'Your account has been banned.'
+    });
+  }
+
+  req.user = payload; // { id, novaId, displayName }
+  req.authUser = user;
+  next();
 }
 
 module.exports = { requireAuth, getTokenFromRequest, resolveAuthUser, parseCookies };

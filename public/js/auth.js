@@ -102,6 +102,7 @@ async function onSignup(event) {
   try {
     const res = await api.signup(name, password);
     saveToken(res.token);
+    state.lastLoginAt = Date.now();
     state.me = res.user;
     saveCachedMe(res.user);
     els.revealValue.textContent = res.user.novaId;
@@ -147,6 +148,7 @@ async function onLogin(event) {
       throw new ApiError('Login failed - please try again', 500);
     }
     saveToken(res.token);
+    state.lastLoginAt = Date.now();
     state.me = res.user;
     saveCachedMe(res.user);
     reset2faStep();

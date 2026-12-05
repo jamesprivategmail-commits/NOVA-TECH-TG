@@ -569,10 +569,10 @@ async function boot() {
     // Check if an HttpOnly dc_session cookie can restore the session automatically
     if (state.online) {
       try {
-        const res = await api.me({ retries: 0, timeout: 4000, suppressExpired: true });
+        const res = await api.session({ retries: 0, timeout: 4000 });
         if (state.sessionEpoch !== bootEpoch) return;
-        if (res?.token) saveToken(res.token);
-        if (res?.user) {
+        if (res?.authenticated && res?.token && res?.user) {
+          saveToken(res.token);
           state.me = res.user;
           saveCachedMe(res.user);
           await onSignedIn();
@@ -585,29 +585,26 @@ async function boot() {
     return;
   }
 
-  ensureModulesInitialized();
-
   // Validate session before entering the app shell to prevent a flash-in followed by auto-logout
   try {
-    const res = await api.me({ retries: 1, timeout: 5000, suppressExpired: true });
+    const res = await api.session({ retries: 1, timeout: 5000 });
     if (state.sessionEpoch !== bootEpoch) return;
-    if (res?.token) saveToken(res.token);
-    if (res?.user) {
-      state.me = res.user;
-      saveCachedMe(res.user);
-    }
-    await onSignedIn();
-  } catch (err) {
-    if (state.sessionEpoch !== bootEpoch) return;
-    if (err?.status === 401 || err?.status === 403) {
+    if (!res?.authenticated || !res?.user) {
       clearSession();
       showAuth('login');
       return;
     }
+    if (res.token) saveToken(res.token);
+    state.me = res.user;
+    saveCachedMe(res.user);
+    await onSignedIn();
+  } catch (err) {
+    if (state.sessionEpoch !== bootEpoch) return;
     // Only allow offline cached fallback on transient network/server errors
     if (hadCachedMe && state.me) {
       await onSignedIn();
     } else {
+      clearSession();
       showAuth('login');
     }
   }

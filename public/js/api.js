@@ -1,5 +1,5 @@
 // api.js - typed fetch wrapper over /api with the JWT and error normalisation
-import { state, emit } from './state.js';
+import { state, emit, saveToken, saveCachedMe } from './state.js';
 
 function resolveApiBase() {
   try {
@@ -65,8 +65,36 @@ export class ApiError extends Error {
 }
 
 let lastExpiredEpoch = -1;
+let sessionRecoveryPromise = null;
 
-async function request(path, { method = 'GET', body, auth = true, timeout = 12000, retries = 1, suppressExpired = false } = {}) {
+async function verifyOrRecoverSession(failedEpoch) {
+  if (sessionRecoveryPromise) return sessionRecoveryPromise;
+  sessionRecoveryPromise = (async () => {
+    try {
+      // Brief grace wait if the user literally just signed in milliseconds ago
+      if (state.lastLoginAt && Date.now() - state.lastLoginAt < 4000) {
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      const res = await request('/auth/session', { method: 'GET', auth: true, timeout: 5000, retries: 1, suppressExpired: true });
+      if (res?.authenticated && res?.token && res?.user) {
+        if (state.sessionEpoch === failedEpoch || state.token === res.token) {
+          saveToken(res.token);
+          state.me = res.user;
+          saveCachedMe(res.user);
+        }
+        return true;
+      }
+      return false;
+    } catch {
+      return null; // network/transient error - do not force logout
+    } finally {
+      sessionRecoveryPromise = null;
+    }
+  })();
+  return sessionRecoveryPromise;
+}
+
+async function request(path, { method = 'GET', body, auth = true, timeout = 12000, retries = 1, suppressExpired = false, _recovered = false } = {}) {
   const requestToken = auth ? state.token : null;
   const requestEpoch = state.sessionEpoch;
   const headers = { Accept: 'application/json' };
@@ -106,9 +134,22 @@ async function request(path, { method = 'GET', body, auth = true, timeout = 1200
           message === 'Invalid or expired session' ||
           message === 'Account not found'
         );
-        if (!suppressExpired && isSessionInvalid && lastExpiredEpoch !== requestEpoch) {
-          lastExpiredEpoch = requestEpoch;
-          emit('auth:expired');
+
+        if (isSessionInvalid && !suppressExpired && path !== '/auth/session') {
+          if (!_recovered && path !== '/auth/me') {
+            const recovered = await verifyOrRecoverSession(requestEpoch);
+            if (recovered === true) {
+              return request(path, { method, body, auth, timeout, retries, suppressExpired, _recovered: true });
+            }
+            if (recovered === null) {
+              throw new ApiError(message, res.status, data);
+            }
+          }
+          const justLoggedIn = state.lastLoginAt && (Date.now() - state.lastLoginAt < 5000);
+          if (!justLoggedIn && Boolean(state.me) && lastExpiredEpoch !== requestEpoch) {
+            lastExpiredEpoch = requestEpoch;
+            emit('auth:expired');
+          }
         }
         throw new ApiError(message, res.status, data);
       }
@@ -137,6 +178,7 @@ export const api = {
   signup: (displayName, password) => request('/auth/signup', { method: 'POST', body: { displayName, password }, auth: false }),
   login: (novaId, password, twoFactorPin = null) => request('/auth/login', { method: 'POST', body: { novaId, password, twoFactorPin }, auth: false }),
   logout: () => request('/auth/logout', { method: 'POST', body: {}, suppressExpired: true }),
+  session: (opts = {}) => request('/auth/session', { auth: true, suppressExpired: true, ...opts }),
   me: (opts = {}) => request('/auth/me', opts),
   updateMe: (payload) => request('/auth/me', { method: 'PUT', body: payload }),
   lookup: (novaId) => request(`/auth/lookup/${encodeURIComponent(novaId)}`),

@@ -280,5 +280,102 @@ export const api = {
   adminUpdateSupportTicket: (id, patch) => request(`/support/admin/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch }),
 
   // storage
-  upload: (data, mimeType, filename, extra = {}) => request('/storage/upload', { method: 'POST', body: { data, mimeType, filename, ...extra }, timeout: 45000 })
+  upload: (data, mimeType, filename, extra = {}) => request('/storage/upload', { method: 'POST', body: { data, mimeType, filename, ...extra }, timeout: 45000 }),
+
+  // ai assistant
+  ai: {
+    status: () => request('/ai/status'),
+    models: (refresh = false) => request(`/ai/models${refresh ? '?refresh=1' : ''}`, { timeout: 20000 }),
+    conversations: (q = '') => request(`/ai/conversations${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+    createConversation: (payload = {}) => request('/ai/conversations', { method: 'POST', body: payload }),
+    updateConversation: (id, patch) => request(`/ai/conversations/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch }),
+    deleteConversation: (id) => request(`/ai/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    clearHistory: () => request('/ai/conversations', { method: 'DELETE' }),
+    messages: (id) => request(`/ai/conversations/${encodeURIComponent(id)}/messages`),
+    uploadAttachment: (data, mimeType, filename) => request('/ai/attachments', {
+      method: 'POST',
+      body: { data, mimeType, filename },
+      timeout: 45000
+    }),
+    confirmAction: (actionId, payload) => request(`/ai/confirmations/${encodeURIComponent(actionId)}`, {
+      method: 'POST',
+      body: payload,
+      timeout: 25000
+    }),
+    workspaces: () => request('/ai/workspaces'),
+    createWorkspace: (name) => request('/ai/workspaces', { method: 'POST', body: { name } }),
+    workspace: (id) => request(`/ai/workspaces/${encodeURIComponent(id)}`),
+    saveWorkspaceFile: (id, path, content, language = null) => request(`/ai/workspaces/${encodeURIComponent(id)}/file`, {
+      method: 'PUT',
+      body: { path, content, language }
+    }),
+    deleteWorkspaceFile: (id, path) => request(`/ai/workspaces/${encodeURIComponent(id)}/file?path=${encodeURIComponent(path)}`, {
+      method: 'DELETE'
+    }),
+    workspaceDownloadUrl: (id) => `${BASE}/ai/workspaces/${encodeURIComponent(id)}/download`,
+    workspaceFileDownloadUrl: (id, path) => `${BASE}/ai/workspaces/${encodeURIComponent(id)}/file-download?path=${encodeURIComponent(path)}`,
+    chatStream: (convId, body, opts) => streamSsePost(`/ai/conversations/${encodeURIComponent(convId)}/chat`, body, opts),
+    regenerateStream: (convId, msgId, body, opts) => streamSsePost(`/ai/conversations/${encodeURIComponent(convId)}/messages/${encodeURIComponent(msgId)}/regenerate`, body, opts),
+    editMessageStream: (convId, msgId, body, opts) => streamSsePost(`/ai/conversations/${encodeURIComponent(convId)}/messages/${encodeURIComponent(msgId)}`, body, opts, 'PATCH')
+  }
 };
+
+async function streamSsePost(path, body, { signal = null, onEvent = null } = {}, method = 'POST') {
+  const headers = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream'
+  };
+  if (state.token) headers.Authorization = `Bearer ${state.token}`;
+
+  const res = await fetch(BASE + path, {
+    method,
+    headers,
+    body: JSON.stringify(body || {}),
+    signal
+  });
+
+  if (!res.ok) {
+    let errData = null;
+    try { errData = await res.json(); } catch { /* ignore */ }
+    throw new ApiError((errData && errData.error) || `Request failed (${res.status})`, res.status, errData);
+  }
+
+  if (!res.body) {
+    throw new ApiError('Streaming response unavailable in this browser', 500, null);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+
+  const dispatchBlock = (block) => {
+    const lines = block.split(/\r?\n/);
+    let eventName = 'message';
+    const dataLines = [];
+    for (const line of lines) {
+      if (line.startsWith('event:')) eventName = line.slice(6).trim();
+      else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+    }
+    if (!dataLines.length) return;
+    const raw = dataLines.join('\n');
+    let parsed = raw;
+    try { parsed = JSON.parse(raw); } catch { /* keep string */ }
+    if (typeof onEvent === 'function') onEvent(eventName, parsed);
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split(/\r?\n\r?\n/);
+      buffer = parts.pop() || '';
+      for (const part of parts) {
+        if (part.trim()) dispatchBlock(part);
+      }
+    }
+    if (buffer.trim()) dispatchBlock(buffer);
+  } finally {
+    try { reader.releaseLock(); } catch { /* ignore */ }
+  }
+}

@@ -34,7 +34,10 @@ const defaultStore = {
   message_requests: {},
   support_tickets: {},
   chat_folders: {}, // userId -> [folders]
-  message_reminders: {} // id -> reminder
+  message_reminders: {}, // id -> reminder
+  ai_conversations: {}, // convId -> ai conversation
+  ai_messages: {}, // convId -> [ai messages]
+  ai_workspaces: {} // workspaceId -> workspace
 };
 
 let store = defaultStore;
@@ -92,7 +95,10 @@ function loadStore() {
         message_requests: { ...(parsed.message_requests || {}) },
         support_tickets: { ...(parsed.support_tickets || {}) },
         chat_folders: { ...(parsed.chat_folders || {}) },
-        message_reminders: { ...(parsed.message_reminders || {}) }
+        message_reminders: { ...(parsed.message_reminders || {}) },
+        ai_conversations: { ...(parsed.ai_conversations || {}) },
+        ai_messages: { ...(parsed.ai_messages || {}) },
+        ai_workspaces: { ...(parsed.ai_workspaces || {}) }
       };
       if (ensureDefaultAdmin()) {
         saveStoreSync();
@@ -544,6 +550,125 @@ module.exports = {
 
   deleteMessageReminder(id) {
     delete store.message_reminders[String(id)];
+    saveStoreSync();
+  },
+
+  // AI Conversations
+  getAiConversationById(id) {
+    if (!id) return null;
+    return store.ai_conversations[String(id)] || null;
+  },
+
+  getAiConversationsByUser(userId) {
+    const uid = String(userId);
+    return Object.values(store.ai_conversations || {})
+      .filter((c) => c && String(c.user_id) === uid)
+      .sort((a, b) => new Date(b.updated_at || b.created_at || 0).getTime() - new Date(a.updated_at || a.created_at || 0).getTime());
+  },
+
+  setAiConversation(conv) {
+    if (!conv || !conv.id) return;
+    store.ai_conversations[String(conv.id)] = { ...conv };
+    saveStoreSync();
+  },
+
+  updateAiConversation(id, updates) {
+    const existing = store.ai_conversations[String(id)];
+    if (!existing) return null;
+    store.ai_conversations[String(id)] = { ...existing, ...updates };
+    saveStoreSync();
+    return store.ai_conversations[String(id)];
+  },
+
+  deleteAiConversation(id) {
+    delete store.ai_conversations[String(id)];
+    delete store.ai_messages[String(id)];
+    saveStoreSync();
+  },
+
+  clearAiConversationsForUser(userId) {
+    const uid = String(userId);
+    const removedIds = [];
+    for (const [cid, conv] of Object.entries(store.ai_conversations || {})) {
+      if (conv && String(conv.user_id) === uid) {
+        delete store.ai_conversations[cid];
+        delete store.ai_messages[cid];
+        removedIds.push(cid);
+      }
+    }
+    saveStoreSync();
+    return removedIds;
+  },
+
+  // AI Messages
+  getAiMessages(convId) {
+    const cid = String(convId);
+    return Array.isArray(store.ai_messages[cid]) ? store.ai_messages[cid].map((m) => ({ ...m })) : [];
+  },
+
+  setAiMessages(convId, messages) {
+    const cid = String(convId);
+    store.ai_messages[cid] = Array.isArray(messages) ? messages : [];
+    saveStoreSync();
+    return store.ai_messages[cid];
+  },
+
+  addAiMessage(convId, message) {
+    const cid = String(convId);
+    if (!Array.isArray(store.ai_messages[cid])) store.ai_messages[cid] = [];
+    const idx = store.ai_messages[cid].findIndex((m) => String(m.id) === String(message.id));
+    if (idx !== -1) {
+      store.ai_messages[cid][idx] = { ...store.ai_messages[cid][idx], ...message };
+    } else {
+      store.ai_messages[cid].push(message);
+    }
+    saveStoreSync();
+    return message;
+  },
+
+  updateAiMessage(convId, msgId, updates) {
+    const cid = String(convId);
+    const list = store.ai_messages[cid];
+    if (!Array.isArray(list)) return null;
+    const idx = list.findIndex((m) => String(m.id) === String(msgId));
+    if (idx === -1) return null;
+    list[idx] = { ...list[idx], ...updates };
+    saveStoreSync();
+    return { ...list[idx] };
+  },
+
+  deleteAiMessagesFrom(convId, fromMsgId) {
+    const cid = String(convId);
+    const list = store.ai_messages[cid];
+    if (!Array.isArray(list)) return [];
+    const idx = list.findIndex((m) => String(m.id) === String(fromMsgId));
+    if (idx === -1) return [];
+    const removed = list.splice(idx);
+    saveStoreSync();
+    return removed;
+  },
+
+  // AI Workspaces
+  getAiWorkspaceById(id) {
+    if (!id) return null;
+    return store.ai_workspaces[String(id)] || null;
+  },
+
+  getAiWorkspacesByUser(userId) {
+    const uid = String(userId);
+    return Object.values(store.ai_workspaces || {})
+      .filter((w) => w && String(w.user_id) === uid)
+      .sort((a, b) => new Date(b.updated_at || b.created_at || 0).getTime() - new Date(a.updated_at || a.created_at || 0).getTime());
+  },
+
+  setAiWorkspace(ws) {
+    if (!ws || !ws.id) return;
+    store.ai_workspaces[String(ws.id)] = { ...ws };
+    saveStoreSync();
+  },
+
+  deleteAiWorkspace(id) {
+    delete store.ai_workspaces[String(id)];
     saveStoreSync();
   }
 };

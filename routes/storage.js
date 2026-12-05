@@ -155,6 +155,16 @@ router.all('/files/:fileId', async (req, res) => {
       }
     }
 
+    if (file.visibility === 'private') {
+      const auth = await resolveAuthUser(req);
+      if (!auth || !auth.user || auth.banned) {
+        return res.status(401).json({ error: 'Authentication required to view this private file' });
+      }
+      if (!file.userId || String(file.userId) !== String(auth.user.id)) {
+        return res.status(403).json({ error: 'Access denied to private file' });
+      }
+    }
+
     if (file.visibility === 'admin' || file.resourceType === 'support_evidence') {
       const auth = await resolveAuthUser(req);
       if (!auth || !auth.user || auth.banned) {
@@ -195,7 +205,7 @@ router.all('/files/:fileId', async (req, res) => {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Vary', 'Cookie, Authorization');
-    } else if (isFriendsOnly || file.visibility === 'admin') {
+    } else if (isFriendsOnly || file.visibility === 'admin' || file.visibility === 'private') {
       res.setHeader('Cache-Control', 'private, max-age=300');
       res.setHeader('Vary', 'Cookie, Authorization');
     } else {

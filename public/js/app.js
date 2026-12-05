@@ -20,10 +20,12 @@ import { initCalls } from './calls.js';
 import { initViewport } from './viewport.js';
 import { applyActiveWallpaper } from './wallpaper.js';
 import { openSupportHub } from './support.js';
+import { initAi, loadAiWorkspaceAndHistory } from './ai.js';
 
 const SCREENS = {
   chats: '#screen-chats',
   status: '#screen-status',
+  ai: '#screen-ai',
   posts: '#screen-posts',
   discover: '#screen-discover',
   profile: '#screen-profile',
@@ -103,6 +105,10 @@ export function showTab(name) {
   emit('tab:show', name);
 
   // Lazy-load data only on tab view
+  if (name === 'ai') {
+    if (state.activeConv) closeConversation();
+    loadAiWorkspaceAndHistory();
+  }
   if (name === 'status') loadStatuses();
   if (name === 'posts') loadPosts();
   if (name === 'discover') loadDiscover();
@@ -110,6 +116,7 @@ export function showTab(name) {
   if (name === 'friend-requests') loadFriendsData();
   if (name === 'message-requests') loadMessageRequests();
   loadedTabs.add(name);
+  updateLayout();
 }
 
 function applyUserProfileUpdate(updated) {
@@ -258,6 +265,13 @@ function showChatPlaceholder() {
 function updateLayout() {
   const screen = $('#screen-chat');
   if (!screen) return;
+  if (currentTab === 'ai') {
+    if (!state.activeConv) {
+      screen.hidden = true;
+      screen.classList.remove('active');
+    }
+    return;
+  }
   if (state.activeConv) return; // chat module controls visibility
   if (isDesktop()) showChatPlaceholder();
   else { screen.hidden = true; screen.classList.remove('active'); }
@@ -334,6 +348,10 @@ function wireChrome() {
     else showTab(tab);
   }));
   document.getElementById('header-updates-btn')?.addEventListener('click', () => showTab('posts'));
+  document.getElementById('chats-more-ai-btn')?.addEventListener('click', () => {
+    document.getElementById('chats-more-menu')?.classList.add('hidden');
+    showTab('ai');
+  });
   document.getElementById('posts-back-btn')?.addEventListener('click', () => showTab('chats'));
   document.getElementById('archive-back-btn')?.addEventListener('click', () => exitArchiveMode());
   document.getElementById('drawer-admin')?.addEventListener('click', () => {
@@ -511,6 +529,7 @@ function ensureModulesInitialized() {
   initFriends();
   initMessageRequests();
   initCalls();
+  initAi();
 }
 
 async function boot() {

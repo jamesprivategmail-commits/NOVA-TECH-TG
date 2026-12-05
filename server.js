@@ -22,6 +22,7 @@ const messageRequestRoutes = require('./routes/messageRequests');
 const supportRoutes = require('./routes/support');
 const folderRoutes = require('./routes/folders');
 const reminderRoutes = require('./routes/reminders');
+const aiRoutes = require('./routes/ai');
 const { initSockets } = require('./sockets');
 
 require('./config/secrets');
@@ -74,6 +75,7 @@ app.use('/api/posts', postRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/calls', callRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/ai', aiRoutes);
 
 app.get('/api/health', (req, res) => res.json({ ok: true, name: 'DARK CHAT', backend: 'firebase' }));
 

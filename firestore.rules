@@ -65,6 +65,18 @@ service cloud.firestore {
       allow read, write: if isSignedIn();
     }
 
+    match /ai_conversations/{convId} {
+      allow read, write: if isSignedIn();
+
+      match /messages/{messageId} {
+        allow read, write: if isSignedIn();
+      }
+    }
+
+    match /ai_workspaces/{workspaceId} {
+      allow read, write: if isSignedIn();
+    }
+
     match /system/{docId} {
       allow read, write: if isSignedIn();
     }

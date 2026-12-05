@@ -110,6 +110,9 @@
     <symbol id="i-forward" viewBox="0 0 24 24"><path d="m15 7 5 5-5 5"/><path d="M20 12H10a6 6 0 0 0-6 6v1"/></symbol>
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
     <symbol id="i-view-once" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="3.5 2.5"/><path d="M11 8.5 12.5 7v9.5M10 16.5h4.5"/></symbol>
+    <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/><path d="M19 3v4M21 5h-4M5 17v4M7 19H3"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7 9 3 3-3 3M12.5 15H17"/></symbol>
+    <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx=".6"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
   </defs>
 </svg>
 
@@ -254,6 +257,10 @@
               <span class="header-submenu-icon"><svg class="icon"><use href="#i-bell"></use></svg></span>
               <span class="header-submenu-label">Notifications</span>
               <span class="submenu-badge hidden" id="notif-badge">0</span>
+            </button>
+            <button type="button" class="header-submenu-item" id="chats-more-ai-btn" role="menuitem">
+              <span class="header-submenu-icon"><svg class="icon"><use href="#i-sparkles"></use></svg></span>
+              <span class="header-submenu-label">AI Assistant</span>
             </button>
             <button type="button" class="header-submenu-item" id="header-updates-btn" role="menuitem">
               <span class="header-submenu-icon"><svg class="icon"><use href="#i-updates"></use></svg></span>
@@ -575,6 +582,111 @@
     </form>
   </section>
 
+  <!-- AI ASSISTANT -->
+  <section class="screen ai-screen" id="screen-ai" data-screen="ai" aria-label="AI Assistant" hidden>
+    <div class="ai-sidebar-scrim hidden" id="ai-sidebar-scrim"></div>
+    <aside class="ai-sidebar" id="ai-sidebar" aria-label="AI conversation history">
+      <div class="ai-sidebar-top">
+        <div class="ai-sidebar-brand">
+          <span class="ai-brand-badge"><svg class="icon"><use href="#i-sparkles"></use></svg></span>
+          <span>AI Studio</span>
+        </div>
+        <div class="ai-sidebar-top-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="ai-new-chat-btn" title="New AI conversation">
+            <svg class="icon"><use href="#i-plus"></use></svg><span>New</span>
+          </button>
+          <button type="button" class="icon-btn ai-mobile-only" id="ai-sidebar-close" aria-label="Close history">
+            <svg class="icon"><use href="#i-x"></use></svg>
+          </button>
+        </div>
+      </div>
+      <label class="ai-history-search" for="ai-history-search">
+        <svg class="icon"><use href="#i-search"></use></svg>
+        <input id="ai-history-search" type="search" placeholder="Search AI history..." autocomplete="off">
+      </label>
+      <div class="ai-conv-list scroll" id="ai-conv-list" aria-live="polite"></div>
+      <div class="ai-sidebar-foot">
+        <button type="button" class="btn btn-ghost btn-sm btn-block ai-clear-btn" id="ai-clear-history-btn">
+          <svg class="icon"><use href="#i-trash"></use></svg><span>Clear AI History</span>
+        </button>
+      </div>
+    </aside>
+
+    <div class="ai-main">
+      <header class="ai-header">
+        <div class="ai-header-left">
+          <button type="button" class="icon-btn" id="ai-sidebar-toggle" aria-label="Conversation history" title="History">
+            <svg class="icon"><use href="#i-menu"></use></svg>
+          </button>
+          <button type="button" class="ai-title-btn" id="ai-conv-title-btn" title="Click to rename conversation">
+            <span class="ai-conv-title truncate" id="ai-conv-title">New AI Chat</span>
+            <svg class="icon ai-title-edit-ico"><use href="#i-edit"></use></svg>
+          </button>
+        </div>
+        <div class="ai-header-actions">
+          <button type="button" class="ai-model-btn" id="ai-model-btn" title="Select AI model">
+            <svg class="icon"><use href="#i-cpu"></use></svg>
+            <span class="truncate" id="ai-model-label">gpt-6-sol</span>
+            <svg class="icon ai-caret"><use href="#i-chevron-down"></use></svg>
+          </button>
+          <button type="button" class="ai-ws-toggle-btn" id="ai-workspace-toggle" title="Project Workspace">
+            <svg class="icon"><use href="#i-terminal"></use></svg>
+            <span class="ai-ws-btn-label">Workspace</span>
+            <span class="ai-ws-badge" id="ai-ws-count">0</span>
+          </button>
+          <button type="button" class="icon-btn ai-mobile-only" id="ai-new-chat-top-btn" aria-label="New AI chat" title="New AI chat">
+            <svg class="icon"><use href="#i-plus"></use></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="ai-status-banner hidden" id="ai-status-banner" role="status"></div>
+
+      <div class="ai-messages scroll" id="ai-messages" aria-live="polite"></div>
+
+      <div class="ai-composer-wrap">
+        <div class="ai-edit-banner hidden" id="ai-edit-banner">
+          <span>Editing previous message — sending will regenerate the reply</span>
+          <button type="button" class="icon-btn" id="ai-edit-cancel" aria-label="Cancel edit"><svg class="icon"><use href="#i-x"></use></svg></button>
+        </div>
+        <div class="ai-attach-strip hidden" id="ai-attach-strip"></div>
+        <form class="ai-composer" id="ai-composer">
+          <button type="button" class="composer-icon-btn" id="ai-attach-btn" aria-label="Attach files, images, code, or ZIP" title="Attach images, documents, code, or ZIP">
+            <svg class="icon"><use href="#i-paperclip"></use></svg>
+          </button>
+          <button type="button" class="composer-icon-btn" id="ai-voice-btn" aria-label="Voice input" title="Voice input (dictation)">
+            <svg class="icon"><use href="#i-mic"></use></svg>
+          </button>
+          <textarea id="ai-input" class="ai-input" rows="1" placeholder="Ask AI, debug code, analyze ZIPs, or manage workspace..." aria-label="AI prompt" autocomplete="off"></textarea>
+          <button type="button" class="ai-stop-btn hidden" id="ai-stop-btn" aria-label="Stop generation" title="Stop generation">
+            <svg class="icon"><use href="#i-stop"></use></svg>
+          </button>
+          <button type="submit" class="ai-send-btn" id="ai-send-btn" aria-label="Send message" title="Send">
+            <svg class="icon"><use href="#i-send"></use></svg>
+          </button>
+          <input type="file" id="ai-file-input" class="hidden" multiple>
+        </form>
+      </div>
+    </div>
+
+    <aside class="ai-workspace-panel hidden" id="ai-workspace-panel" aria-label="Project Workspace">
+      <div class="ai-ws-head">
+        <div class="ai-ws-head-row">
+          <select class="input ai-ws-select" id="ai-ws-select" aria-label="Select workspace"></select>
+          <button type="button" class="icon-btn" id="ai-ws-new-btn" title="New workspace"><svg class="icon"><use href="#i-plus"></use></svg></button>
+          <button type="button" class="icon-btn" id="ai-ws-download-zip" title="Download project as ZIP"><svg class="icon"><use href="#i-download"></use></svg></button>
+          <button type="button" class="icon-btn" id="ai-ws-close" aria-label="Close workspace"><svg class="icon"><use href="#i-x"></use></svg></button>
+        </div>
+      </div>
+      <div class="ai-ws-body">
+        <div class="ai-ws-files scroll" id="ai-ws-files"></div>
+        <div class="ai-ws-viewer" id="ai-ws-viewer">
+          <div class="ai-ws-empty">Select a workspace file to inspect, copy, edit, or download.</div>
+        </div>
+      </div>
+    </aside>
+  </section>
+
   <!-- CALL -->
   <section class="screen call-screen" id="screen-call" data-screen="call" aria-label="Call" hidden>
     <div class="call-top">
@@ -639,6 +751,7 @@
     <button class="nav" data-tab="status"><span class="nav-pill"><svg class="icon"><use href="#i-status"></use></svg><small>Status</small></span></button>
     <button class="nav" data-tab="discover"><span class="nav-pill"><svg class="icon"><use href="#i-users"></use></svg><small>Contacts</small></span></button>
     <button class="nav active" data-tab="chats"><span class="nav-pill"><svg class="icon"><use href="#i-message-dot"></use></svg><small>Chats</small><span class="nav-dot hidden" id="nav-dot-chats"></span></span></button>
+    <button class="nav" data-tab="ai"><span class="nav-pill"><svg class="icon"><use href="#i-sparkles"></use></svg><small>AI</small></span></button>
     <button class="nav" data-tab="posts"><span class="nav-pill"><svg class="icon"><use href="#i-updates"></use></svg><small>Updates</small></span></button>
     <button class="nav" data-tab="profile"><span class="nav-pill"><svg class="icon"><use href="#i-settings"></use></svg><small>Settings</small></span></button>
   </nav>
@@ -663,6 +776,7 @@
       <button class="drawer-row" id="drawer-calls"><span class="drawer-row-icon green"><svg class="icon"><use href="#i-phone"></use></svg></span><span>Calls</span></button>
     </div>
     <div class="drawer-group"><span class="drawer-section-label">DARK CHAT</span>
+      <button class="drawer-row" data-drawer-tab="ai"><span class="drawer-row-icon purple"><svg class="icon"><use href="#i-sparkles"></use></svg></span><span>AI Assistant</span></button>
       <button class="drawer-row" data-drawer-tab="status"><span class="drawer-row-icon cyan"><svg class="icon"><use href="#i-status"></use></svg></span><span>Status</span></button>
       <button class="drawer-row" data-drawer-tab="posts"><span class="drawer-row-icon purple"><svg class="icon"><use href="#i-updates"></use></svg></span><span>Updates</span></button>
       <button class="drawer-row" id="drawer-support"><span class="drawer-row-icon blue"><svg class="icon"><use href="#i-help"></use></svg></span><span>Help &amp; Support</span></button>

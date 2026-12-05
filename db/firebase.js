@@ -3552,6 +3552,363 @@ async function processDueReminders(io) {
   }
 }
 
+// ---------------- AI CONVERSATIONS, MESSAGES & WORKSPACES ----------------
+async function createAiConversation(userId, { title = 'New AI Chat', model = 'gpt-6-sol', workspaceId = null } = {}) {
+  const uid = String(userId);
+  const now = new Date().toISOString();
+  const id = 'aic_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex');
+  let wsId = workspaceId ? String(workspaceId) : null;
+  if (!wsId) {
+    const ws = await getOrCreateDefaultAiWorkspace(uid);
+    wsId = ws.id;
+  }
+  const conv = {
+    id,
+    user_id: uid,
+    title: String(title || 'New AI Chat').trim().slice(0, 120) || 'New AI Chat',
+    model: String(model || 'gpt-6-sol').trim().slice(0, 120),
+    workspace_id: wsId,
+    last_message_preview: '',
+    message_count: 0,
+    created_at: now,
+    updated_at: now
+  };
+  cacheStore.setAiConversation(conv);
+  await ensureInit();
+  if (firestoreDb) {
+    setDoc(doc(firestoreDb, 'ai_conversations', id), conv).catch((err) => {
+      handleFirestoreError(err, OperationType.WRITE, `ai_conversations/${id}`);
+    });
+  }
+  return conv;
+}
+
+async function getAiConversationsForUser(userId, search = '') {
+  const uid = String(userId);
+  await ensureInit();
+  if (firestoreDb && firebaseAuth?.currentUser) {
+    try {
+      const q = query(
+        collection(firestoreDb, 'ai_conversations'),
+        where('user_id', '==', uid),
+        limit(100)
+      );
+      const snap = await getDocs(q);
+      for (const d of snap.docs) {
+        const c = d.data();
+        if (c && c.id) {
+          const existing = cacheStore.getAiConversationById(c.id);
+          const remoteTs = new Date(c.updated_at || c.created_at || 0).getTime();
+          const localTs = new Date(existing?.updated_at || existing?.created_at || 0).getTime();
+          if (!existing || remoteTs > localTs) {
+            cacheStore.setAiConversation(c);
+          }
+        }
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'ai_conversations');
+    }
+  }
+  let list = cacheStore.getAiConversationsByUser(uid);
+  const qTerm = String(search || '').trim().toLowerCase();
+  if (qTerm) {
+    list = list.filter((c) => {
+      if ((c.title || '').toLowerCase().includes(qTerm)) return true;
+      if ((c.last_message_preview || '').toLowerCase().includes(qTerm)) return true;
+      const msgs = cacheStore.getAiMessages(c.id);
+      return msgs.some((m) => String(m.content || '').toLowerCase().includes(qTerm));
+    });
+  }
+  return list;
+}
+
+async function getAiConversationById(id, userId = null) {
+  if (!id) return null;
+  let conv = cacheStore.getAiConversationById(id);
+  if (!conv) {
+    await ensureInit();
+    if (firestoreDb) {
+      try {
+        const snap = await getDoc(doc(firestoreDb, 'ai_conversations', String(id)));
+        if (snap.exists()) {
+          conv = snap.data();
+          cacheStore.setAiConversation(conv);
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.GET, `ai_conversations/${id}`);
+      }
+    }
+  }
+  if (!conv) return null;
+  if (userId !== null && String(conv.user_id) !== String(userId)) return null;
+  return conv;
+}
+
+async function updateAiConversation(id, userId, updates = {}) {
+  const conv = await getAiConversationById(id, userId);
+  if (!conv) return null;
+  const allowed = {};
+  if (updates.title !== undefined) {
+    const t = String(updates.title || '').trim().slice(0, 120);
+    if (t) allowed.title = t;
+  }
+  if (updates.model !== undefined) {
+    const m = String(updates.model || '').trim().slice(0, 120);
+    if (m) allowed.model = m;
+  }
+  if (updates.workspace_id !== undefined) {
+    allowed.workspace_id = updates.workspace_id ? String(updates.workspace_id) : null;
+  }
+  if (updates.last_message_preview !== undefined) {
+    allowed.last_message_preview = String(updates.last_message_preview || '').slice(0, 240);
+  }
+  if (updates.message_count !== undefined) {
+    allowed.message_count = Number(updates.message_count) || 0;
+  }
+  allowed.updated_at = new Date().toISOString();
+
+  const updated = cacheStore.updateAiConversation(id, allowed);
+  await ensureInit();
+  if (firestoreDb && updated) {
+    setDoc(doc(firestoreDb, 'ai_conversations', String(id)), updated, { merge: true }).catch((err) => {
+      handleFirestoreError(err, OperationType.WRITE, `ai_conversations/${id}`);
+    });
+  }
+  return updated;
+}
+
+async function deleteAiConversation(id, userId) {
+  const conv = await getAiConversationById(id, userId);
+  if (!conv) return false;
+  const msgs = cacheStore.getAiMessages(id);
+  cacheStore.deleteAiConversation(id);
+  await ensureInit();
+  if (firestoreDb) {
+    for (const m of msgs) {
+      deleteDoc(doc(firestoreDb, 'ai_conversations', String(id), 'messages', String(m.id))).catch(() => {});
+    }
+    deleteDoc(doc(firestoreDb, 'ai_conversations', String(id))).catch((err) => {
+      handleFirestoreError(err, OperationType.DELETE, `ai_conversations/${id}`);
+    });
+  }
+  return true;
+}
+
+async function clearAiHistoryForUser(userId) {
+  const uid = String(userId);
+  const convs = await getAiConversationsForUser(uid);
+  for (const c of convs) {
+    await deleteAiConversation(c.id, uid);
+  }
+  return true;
+}
+
+async function getAiMessages(convId, userId) {
+  const conv = await getAiConversationById(convId, userId);
+  if (!conv) return null;
+  let msgs = cacheStore.getAiMessages(convId);
+  if (msgs.length === 0) {
+    await ensureInit();
+    if (firestoreDb && firebaseAuth?.currentUser) {
+      try {
+        const q = query(
+          collection(firestoreDb, 'ai_conversations', String(convId), 'messages'),
+          orderBy('created_at', 'asc'),
+          limit(200)
+        );
+        const snap = await getDocs(q);
+        const loaded = snap.docs.map((d) => d.data()).filter(Boolean);
+        if (loaded.length > 0) {
+          cacheStore.setAiMessages(convId, loaded);
+          msgs = loaded;
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, `ai_conversations/${convId}/messages`);
+      }
+    }
+  }
+  return msgs;
+}
+
+async function addAiMessage(convId, userId, msgData) {
+  const conv = await getAiConversationById(convId, userId);
+  if (!conv) return null;
+  const now = new Date().toISOString();
+  const id = msgData.id ? String(msgData.id) : ('aim_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex'));
+  const message = {
+    id,
+    conversation_id: String(convId),
+    user_id: String(userId),
+    role: msgData.role === 'user' ? 'user' : 'assistant',
+    content: String(msgData.content || ''),
+    model: msgData.model ? String(msgData.model) : (conv.model || null),
+    attachments: Array.isArray(msgData.attachments) ? msgData.attachments : [],
+    tool_calls: Array.isArray(msgData.tool_calls) ? msgData.tool_calls : [],
+    artifacts: Array.isArray(msgData.artifacts) ? msgData.artifacts : [],
+    pending_confirmations: Array.isArray(msgData.pending_confirmations) ? msgData.pending_confirmations : [],
+    error: msgData.error || null,
+    created_at: msgData.created_at || now,
+    updated_at: now
+  };
+  cacheStore.addAiMessage(convId, message);
+  const allMsgs = cacheStore.getAiMessages(convId);
+  const preview = (message.content || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+  await updateAiConversation(convId, userId, {
+    last_message_preview: preview || (message.attachments?.length ? `📎 ${message.attachments.length} attachment(s)` : ''),
+    message_count: allMsgs.length
+  });
+  await ensureInit();
+  if (firestoreDb) {
+    setDoc(doc(firestoreDb, 'ai_conversations', String(convId), 'messages', id), message).catch((err) => {
+      handleFirestoreError(err, OperationType.WRITE, `ai_conversations/${convId}/messages/${id}`);
+    });
+  }
+  return message;
+}
+
+async function updateAiMessage(convId, userId, msgId, updates = {}) {
+  const conv = await getAiConversationById(convId, userId);
+  if (!conv) return null;
+  const updated = cacheStore.updateAiMessage(convId, msgId, {
+    ...updates,
+    updated_at: new Date().toISOString()
+  });
+  if (!updated) return null;
+  await ensureInit();
+  if (firestoreDb) {
+    setDoc(doc(firestoreDb, 'ai_conversations', String(convId), 'messages', String(msgId)), updated, { merge: true }).catch((err) => {
+      handleFirestoreError(err, OperationType.WRITE, `ai_conversations/${convId}/messages/${msgId}`);
+    });
+  }
+  return updated;
+}
+
+async function truncateAiMessagesFrom(convId, userId, fromMsgId) {
+  const conv = await getAiConversationById(convId, userId);
+  if (!conv) return false;
+  const removed = cacheStore.deleteAiMessagesFrom(convId, fromMsgId);
+  const remaining = cacheStore.getAiMessages(convId);
+  const last = remaining[remaining.length - 1];
+  await updateAiConversation(convId, userId, {
+    last_message_preview: last ? String(last.content || '').slice(0, 140) : '',
+    message_count: remaining.length
+  });
+  await ensureInit();
+  if (firestoreDb) {
+    for (const m of removed) {
+      deleteDoc(doc(firestoreDb, 'ai_conversations', String(convId), 'messages', String(m.id))).catch(() => {});
+    }
+  }
+  return true;
+}
+
+// AI Workspaces
+async function getOrCreateDefaultAiWorkspace(userId) {
+  const uid = String(userId);
+  const existing = await getAiWorkspacesForUser(uid);
+  if (existing.length > 0) return existing[0];
+  return createAiWorkspace(uid, { name: 'Default Workspace' });
+}
+
+async function createAiWorkspace(userId, { name = 'Project Workspace' } = {}) {
+  const uid = String(userId);
+  const now = new Date().toISOString();
+  const id = 'aiw_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex');
+  const ws = {
+    id,
+    user_id: uid,
+    name: String(name || 'Project Workspace').trim().slice(0, 80) || 'Project Workspace',
+    files: {},
+    created_at: now,
+    updated_at: now
+  };
+  cacheStore.setAiWorkspace(ws);
+  await ensureInit();
+  if (firestoreDb) {
+    setDoc(doc(firestoreDb, 'ai_workspaces', id), ws).catch((err) => {
+      handleFirestoreError(err, OperationType.WRITE, `ai_workspaces/${id}`);
+    });
+  }
+  return ws;
+}
+
+async function getAiWorkspacesForUser(userId) {
+  const uid = String(userId);
+  await ensureInit();
+  if (firestoreDb && firebaseAuth?.currentUser) {
+    try {
+      const q = query(
+        collection(firestoreDb, 'ai_workspaces'),
+        where('user_id', '==', uid),
+        limit(30)
+      );
+      const snap = await getDocs(q);
+      for (const d of snap.docs) {
+        const w = d.data();
+        if (w && w.id) {
+          const existing = cacheStore.getAiWorkspaceById(w.id);
+          const remoteTs = new Date(w.updated_at || w.created_at || 0).getTime();
+          const localTs = new Date(existing?.updated_at || existing?.created_at || 0).getTime();
+          if (!existing || remoteTs > localTs) {
+            cacheStore.setAiWorkspace(w);
+          }
+        }
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'ai_workspaces');
+    }
+  }
+  return cacheStore.getAiWorkspacesByUser(uid);
+}
+
+async function getAiWorkspaceById(id, userId = null) {
+  if (!id) return null;
+  let ws = cacheStore.getAiWorkspaceById(id);
+  if (!ws) {
+    await ensureInit();
+    if (firestoreDb) {
+      try {
+        const snap = await getDoc(doc(firestoreDb, 'ai_workspaces', String(id)));
+        if (snap.exists()) {
+          ws = snap.data();
+          cacheStore.setAiWorkspace(ws);
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.GET, `ai_workspaces/${id}`);
+      }
+    }
+  }
+  if (!ws) return null;
+  if (userId !== null && String(ws.user_id) !== String(userId)) return null;
+  return ws;
+}
+
+async function saveAiWorkspace(ws) {
+  if (!ws || !ws.id) return null;
+  const updated = { ...ws, updated_at: new Date().toISOString() };
+  cacheStore.setAiWorkspace(updated);
+  await ensureInit();
+  if (firestoreDb) {
+    setDoc(doc(firestoreDb, 'ai_workspaces', String(updated.id)), updated, { merge: true }).catch((err) => {
+      handleFirestoreError(err, OperationType.WRITE, `ai_workspaces/${updated.id}`);
+    });
+  }
+  return updated;
+}
+
+async function deleteAiWorkspace(id, userId) {
+  const ws = await getAiWorkspaceById(id, userId);
+  if (!ws) return false;
+  cacheStore.deleteAiWorkspace(id);
+  await ensureInit();
+  if (firestoreDb) {
+    deleteDoc(doc(firestoreDb, 'ai_workspaces', String(id))).catch((err) => {
+      handleFirestoreError(err, OperationType.DELETE, `ai_workspaces/${id}`);
+    });
+  }
+  return true;
+}
+
 module.exports = {
   ensureInit,
   handleFirestoreError,
@@ -3634,6 +3991,23 @@ module.exports = {
   getRemindersForUser,
   deleteMessageReminder,
   processDueReminders,
+  // AI Assistant
+  createAiConversation,
+  getAiConversationsForUser,
+  getAiConversationById,
+  updateAiConversation,
+  deleteAiConversation,
+  clearAiHistoryForUser,
+  getAiMessages,
+  addAiMessage,
+  updateAiMessage,
+  truncateAiMessagesFrom,
+  getOrCreateDefaultAiWorkspace,
+  createAiWorkspace,
+  getAiWorkspacesForUser,
+  getAiWorkspaceById,
+  saveAiWorkspace,
+  deleteAiWorkspace,
   // Statuses
   createStatus,
   getActiveStatuses,

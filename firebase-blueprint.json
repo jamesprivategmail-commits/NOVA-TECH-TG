@@ -268,6 +268,55 @@
         "created_at": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
       },
       "required": ["id", "user_id", "conversation_id", "message_id", "remind_at", "created_at"]
+    },
+    "AiConversation": {
+      "title": "AiConversation",
+      "description": "User-isolated AI assistant conversation metadata",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique AI conversation ID" },
+        "user_id": { "type": "string", "description": "Owner user ID" },
+        "title": { "type": "string", "description": "Conversation title" },
+        "model": { "type": "string", "description": "Selected Relay AI model ID" },
+        "workspace_id": { "type": "string", "description": "Linked AI workspace ID" },
+        "last_message_preview": { "type": "string", "description": "Latest message preview" },
+        "message_count": { "type": "number", "description": "Number of messages" },
+        "created_at": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
+        "updated_at": { "type": "string", "format": "date-time", "description": "Last update timestamp" }
+      },
+      "required": ["id", "user_id", "title", "model", "created_at"]
+    },
+    "AiMessage": {
+      "title": "AiMessage",
+      "description": "Message in a user-isolated AI conversation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique message ID" },
+        "conversation_id": { "type": "string", "description": "Parent AI conversation ID" },
+        "user_id": { "type": "string", "description": "Owner user ID" },
+        "role": { "type": "string", "enum": ["user", "assistant"], "description": "Message role" },
+        "content": { "type": "string", "description": "Markdown text content" },
+        "model": { "type": "string", "description": "Model used for this message" },
+        "attachments": { "type": "array", "description": "Attached files metadata" },
+        "tool_calls": { "type": "array", "description": "Executed tool call trace" },
+        "artifacts": { "type": "array", "description": "Generated workspace files or reports" },
+        "created_at": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
+      },
+      "required": ["id", "conversation_id", "user_id", "role", "created_at"]
+    },
+    "AiWorkspace": {
+      "title": "AiWorkspace",
+      "description": "Sandboxed project workspace owned by a single user",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique workspace ID" },
+        "user_id": { "type": "string", "description": "Owner user ID" },
+        "name": { "type": "string", "description": "Workspace name" },
+        "files": { "type": "object", "description": "Map of normalized relative file paths to file objects" },
+        "created_at": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
+        "updated_at": { "type": "string", "format": "date-time", "description": "Last update timestamp" }
+      },
+      "required": ["id", "user_id", "name", "created_at"]
     }
   },
   "firestore": {
@@ -330,6 +379,18 @@
     "/message_reminders/{reminderId}": {
       "schema": "MessageReminder",
       "description": "Scheduled per-message reminders"
+    },
+    "/ai_conversations/{convId}": {
+      "schema": "AiConversation",
+      "description": "AI assistant conversations isolated per user"
+    },
+    "/ai_conversations/{convId}/messages/{messageId}": {
+      "schema": "AiMessage",
+      "description": "Messages inside an AI assistant conversation"
+    },
+    "/ai_workspaces/{workspaceId}": {
+      "schema": "AiWorkspace",
+      "description": "Sandboxed user project workspaces for AI task execution"
     }
   }
 }

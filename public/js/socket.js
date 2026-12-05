@@ -32,15 +32,14 @@ export function connectSocket() {
     // When UI is hosted on WebView assets or web, connect to the configured API origin
     let serverUrl = undefined;
     try {
+      const isNativeShell = typeof location !== 'undefined' && (location.hostname.includes('appassets.androidplatform.net') || location.protocol === 'file:');
       const meta = document.querySelector('meta[name="api-base"]');
       const base = (typeof window !== 'undefined' && window.__API_BASE__)
-        || localStorage.getItem('apiBase')
+        || (isNativeShell ? localStorage.getItem('apiBase') : '')
         || (meta && meta.content)
         || '';
       if (base && /^https?:\/\//.test(base) && !base.includes('ais-dev-si4qe2vjzzkc5btvtulch6')) {
         serverUrl = base.replace(/\/api\/?$/, '');
-      } else if (typeof location !== 'undefined' && (location.hostname.includes('appassets.androidplatform.net') || location.protocol === 'file:')) {
-        serverUrl = apiOrigin();
       } else {
         serverUrl = apiOrigin() || undefined;
       }

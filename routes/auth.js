@@ -99,7 +99,7 @@ router.post('/login', async (req, res) => {
     const { novaId, password, twoFactorPin } = req.body;
     if (!novaId || !password) return res.status(400).json({ error: 'DARK CHAT ID (or email) and password are required' });
 
-    const rawIdentifier = String(novaId).trim();
+    const rawIdentifier = String(novaId).replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
     const cleanId = rawIdentifier.toUpperCase();
     let user = null;
     if (rawIdentifier.includes('@')) {

@@ -120,7 +120,7 @@ async function onSignup(event) {
 async function onLogin(event) {
   event.preventDefault();
   showError('');
-  const novaId = els.loginNovaId.value.trim();
+  const novaId = els.loginNovaId.value.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
   const password = els.loginPassword.value;
   if (!novaId || !password) return showError('Enter your DARK CHAT ID (or email) and password');
 
@@ -142,6 +142,9 @@ async function onLogin(event) {
       if (els.loginSubmit) els.loginSubmit.textContent = 'Verify PIN & Log in';
       els.login2faPin?.focus();
       return;
+    }
+    if (!res?.token || !res?.user) {
+      throw new ApiError('Login failed - please try again', 500);
     }
     saveToken(res.token);
     state.me = res.user;

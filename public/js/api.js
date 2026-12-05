@@ -7,8 +7,11 @@ function resolveApiBase() {
     const meta = typeof document !== 'undefined' ? document.querySelector('meta[name="api-base"]') : null;
     const metaVal = meta?.content?.trim();
     if (metaVal && !metaVal.includes('vercel.app') && !metaVal.includes('ais-dev-si4qe2vjzzkc5btvtulch6')) return metaVal.replace(/\/$/, '');
-    const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('apiBase') : null;
-    if (stored && !stored.includes('vercel.app') && !stored.includes('ais-dev-si4qe2vjzzkc5btvtulch6')) return stored.replace(/\/$/, '');
+    const isNativeShell = typeof location !== 'undefined' && (location.protocol === 'file:' || location.hostname.includes('appassets.androidplatform.net'));
+    if (isNativeShell) {
+      const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('apiBase') : null;
+      if (stored && !stored.includes('vercel.app') && !stored.includes('ais-dev-si4qe2vjzzkc5btvtulch6')) return stored.replace(/\/$/, '');
+    }
     return '/api';
   } catch { /* ignore */ }
   return '/api';
@@ -63,7 +66,7 @@ export class ApiError extends Error {
 
 let lastExpiredEpoch = -1;
 
-async function request(path, { method = 'GET', body, auth = true, timeout = 12000, retries = 1 } = {}) {
+async function request(path, { method = 'GET', body, auth = true, timeout = 12000, retries = 1, suppressExpired = false } = {}) {
   const requestToken = auth ? state.token : null;
   const requestEpoch = state.sessionEpoch;
   const headers = { Accept: 'application/json' };
@@ -103,7 +106,7 @@ async function request(path, { method = 'GET', body, auth = true, timeout = 1200
           message === 'Invalid or expired session' ||
           message === 'Account not found'
         );
-        if (isSessionInvalid && lastExpiredEpoch !== requestEpoch) {
+        if (!suppressExpired && isSessionInvalid && lastExpiredEpoch !== requestEpoch) {
           lastExpiredEpoch = requestEpoch;
           emit('auth:expired');
         }
@@ -133,7 +136,7 @@ export const api = {
   // auth
   signup: (displayName, password) => request('/auth/signup', { method: 'POST', body: { displayName, password }, auth: false }),
   login: (novaId, password, twoFactorPin = null) => request('/auth/login', { method: 'POST', body: { novaId, password, twoFactorPin }, auth: false }),
-  logout: () => request('/auth/logout', { method: 'POST', body: {} }),
+  logout: () => request('/auth/logout', { method: 'POST', body: {}, suppressExpired: true }),
   me: (opts = {}) => request('/auth/me', opts),
   updateMe: (payload) => request('/auth/me', { method: 'PUT', body: payload }),
   lookup: (novaId) => request(`/auth/lookup/${encodeURIComponent(novaId)}`),

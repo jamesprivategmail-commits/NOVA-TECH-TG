@@ -473,20 +473,30 @@ async function getUserByNovaId(novaId) {
 
   await ensureInit();
   if (!firestoreDb) return null;
-  try {
-    const q = query(
-      collection(firestoreDb, 'users'),
-      where('nova_id', '==', String(novaId).trim().toUpperCase()),
-      limit(1)
-    );
-    const snap = await getDocs(q);
-    if (!snap.empty) {
-      const u = snap.docs[0].data();
-      cacheStore.setUser(u);
-      return u;
+  const clean = String(novaId).replace(/[\u200B-\u200D\uFEFF]/g, '').trim().toUpperCase();
+  const compact = clean.replace(/[\s()-]/g, '');
+  const candidates = Array.from(new Set([
+    clean,
+    compact,
+    compact.startsWith('+') ? compact : `+${compact}`
+  ].filter(Boolean)));
+  for (const cand of candidates) {
+    try {
+      const q = query(
+        collection(firestoreDb, 'users'),
+        where('nova_id', '==', cand),
+        limit(1)
+      );
+      const snap = await getDocs(q);
+      if (!snap.empty) {
+        const u = snap.docs[0].data();
+        if (u?.id) negativeUserCache.delete(String(u.id));
+        cacheStore.setUser(u);
+        return u;
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'users');
     }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'users');
   }
   return null;
 }
@@ -510,6 +520,7 @@ async function getUserByEmail(email) {
       const snap = await getDocs(q);
       if (!snap.empty) {
         const u = snap.docs[0].data();
+        if (u?.id) negativeUserCache.delete(String(u.id));
         cacheStore.setUser(u);
         return u;
       }
@@ -527,6 +538,7 @@ async function updateUser(id, updates) {
   }
   mapped.updated_at = new Date().toISOString();
 
+  if (id) negativeUserCache.delete(String(id));
   let updated = cacheStore.updateUser(id, mapped);
   if (!updated) {
     const fetched = await getUserById(id);

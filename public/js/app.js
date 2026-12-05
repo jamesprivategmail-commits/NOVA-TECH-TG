@@ -569,7 +569,7 @@ async function boot() {
     // Check if an HttpOnly dc_session cookie can restore the session automatically
     if (state.online) {
       try {
-        const res = await api.me({ retries: 0, timeout: 4000 });
+        const res = await api.me({ retries: 0, timeout: 4000, suppressExpired: true });
         if (state.sessionEpoch !== bootEpoch) return;
         if (res?.token) saveToken(res.token);
         if (res?.user) {
@@ -589,7 +589,7 @@ async function boot() {
 
   // Validate session before entering the app shell to prevent a flash-in followed by auto-logout
   try {
-    const res = await api.me({ retries: 1, timeout: 8000 });
+    const res = await api.me({ retries: 1, timeout: 5000, suppressExpired: true });
     if (state.sessionEpoch !== bootEpoch) return;
     if (res?.token) saveToken(res.token);
     if (res?.user) {

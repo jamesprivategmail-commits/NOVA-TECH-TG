@@ -3,23 +3,59 @@ import { state, saveToken, saveCachedMe, emit } from './state.js';
 
 const FETCH_CREDENTIALS = () => (/^https?:\/\//i.test(BASE) ? 'include' : 'same-origin');
 
+const DEAD_HOST_RE = /vercel\.app|ais-dev-si4qe2vjzzkc5btvtulch6/i;
+
+export function isNativeShell() {
+  try {
+    if (typeof window !== 'undefined' && window.Capacitor?.isNativePlatform?.()) return true;
+    if (typeof location !== 'undefined') {
+      if (location.protocol === 'file:' || location.protocol === 'capacitor:') return true;
+      if (location.hostname.includes('appassets.androidplatform.net')) return true;
+      if (location.hostname === 'localhost' && !location.port && typeof window !== 'undefined' && window.Capacitor) return true;
+    }
+  } catch { /* ignore */ }
+  return false;
+}
+
 function resolveApiBase() {
   try {
     if (typeof window !== 'undefined' && window.__API_BASE__) return String(window.__API_BASE__).replace(/\/$/, '');
     const meta = typeof document !== 'undefined' ? document.querySelector('meta[name="api-base"]') : null;
     const metaVal = meta?.content?.trim();
-    if (metaVal && !metaVal.includes('vercel.app') && !metaVal.includes('ais-dev-si4qe2vjzzkc5btvtulch6')) return metaVal.replace(/\/$/, '');
-    const isNativeShell = typeof location !== 'undefined' && (location.protocol === 'file:' || location.hostname.includes('appassets.androidplatform.net'));
-    if (isNativeShell) {
-      const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('apiBase') : null;
-      if (stored && !stored.includes('vercel.app') && !stored.includes('ais-dev-si4qe2vjzzkc5btvtulch6')) return stored.replace(/\/$/, '');
+    if (metaVal && /^https?:\/\//i.test(metaVal) && !DEAD_HOST_RE.test(metaVal)) {
+      return metaVal.replace(/\/$/, '');
     }
+    if (isNativeShell()) {
+      const stored = typeof localStorage !== 'undefined' ? localStorage.getItem('apiBase')?.trim() : null;
+      if (stored && /^https?:\/\//i.test(stored) && !DEAD_HOST_RE.test(stored)) {
+        return stored.replace(/\/$/, '');
+      }
+      const apkMeta = typeof document !== 'undefined' ? document.querySelector('meta[name="apk-api-base"]') : null;
+      const apkVal = apkMeta?.content?.trim();
+      if (apkVal && /^https?:\/\//i.test(apkVal) && !DEAD_HOST_RE.test(apkVal)) {
+        return apkVal.replace(/\/$/, '');
+      }
+    }
+    if (metaVal && !DEAD_HOST_RE.test(metaVal)) return metaVal.replace(/\/$/, '');
     return '/api';
   } catch { /* ignore */ }
   return '/api';
 }
 
-const BASE = resolveApiBase();
+let BASE = resolveApiBase();
+
+export function setApiBaseOverride(url) {
+  const clean = String(url || '').trim().replace(/\/$/, '');
+  if (clean && /^https?:\/\//i.test(clean)) {
+    const normalized = /\/api$/i.test(clean) ? clean : `${clean}/api`;
+    try { localStorage.setItem('apiBase', normalized); } catch { /* ignore */ }
+    BASE = normalized;
+  } else {
+    try { localStorage.removeItem('apiBase'); } catch { /* ignore */ }
+    BASE = resolveApiBase();
+  }
+  return BASE;
+}
 
 /** Origin of the API host (no trailing slash) */
 export function apiOrigin() {
@@ -128,13 +164,8 @@ async function request(path, { method = 'GET', body, auth = true, timeout = 1200
       if (!res.ok) {
         const message = (data && data.error) || `Request failed (${res.status})`;
         const isCurrentEpoch = requestEpoch === state.sessionEpoch;
-        const isAuthError = res.status === 401 && auth && isCurrentEpoch && (
-          path === '/auth/me' ||
-          message === 'Invalid or expired session' ||
-          message === 'Account not found' ||
-          message === 'Not authenticated' ||
-          message === 'No token provided'
-        );
+        const outsideLoginGrace = !state.lastLoginAt || (Date.now() - state.lastLoginAt > 8000);
+        const isAuthError = res.status === 401 && auth && isCurrentEpoch && outsideLoginGrace;
 
         if (isAuthError && !suppressExpired && path !== '/auth/session') {
           if (!_recovered) {
@@ -143,14 +174,10 @@ async function request(path, { method = 'GET', body, auth = true, timeout = 1200
               return request(path, { method, body, auth, timeout, retries, suppressExpired, _recovered: true });
             }
             if (recovered === false && requestEpoch === state.sessionEpoch) {
-              emit('auth:expired', {
-                message: message === 'Account not found'
-                  ? 'Account no longer exists. Please log in again.'
-                  : 'Your session expired. Please log in again.'
-              });
+              emit('auth:expired', {});
             }
           } else {
-            emit('auth:expired', { message: 'Your session expired. Please log in again.' });
+            emit('auth:expired', {});
           }
         }
         throw new ApiError(message, res.status, data);
@@ -387,7 +414,7 @@ async function streamSsePost(path, body, { signal = null, onEvent = null } = {},
     try { errData = await res.json(); } catch { /* ignore */ }
     const errMessage = (errData && errData.error) || `Request failed (${res.status})`;
     if (res.status === 401) {
-      emit('auth:expired', { message: 'Your session expired. Please log in again.' });
+      emit('auth:expired', {});
     }
     throw new ApiError(errMessage, res.status, errData);
   }

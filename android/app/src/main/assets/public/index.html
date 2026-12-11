@@ -1,0 +1,856 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>DARK CHAT</title>
+<meta name="description" content="DARK CHAT - private chats, groups, channels, statuses and updates.">
+<link rel="icon" type="image/png" sizes="64x64" href="favicon.png?v=5">
+<link rel="shortcut icon" href="favicon.ico?v=5">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=5">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#f2f3f7">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="DARK CHAT">
+<!-- Set content to your live API root including /api, e.g. /api -->
+<meta name="api-base" content="/api">
+<meta name="apk-api-base" content="https://ais-pre-jx2b63wizd345iali63cad-768948811369.europe-west1.run.app/api">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="DARK CHAT">
+<meta property="og:description" content="Real-time messaging platform with DMs, groups, channels, statuses and posts">
+<meta property="og:image" content="icons/icon-512.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/app.css?v=14">
+<link rel="stylesheet" href="css/reference-upgrade.css?v=20">
+</head>
+<body class="theme-light">
+
+<!-- ============================================================= -->
+<!-- ICON SPRITE - inline SVG, stroke icons (Lucide-style paths)    -->
+<!-- ============================================================= -->
+<svg class="sprite" aria-hidden="true" focusable="false" width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-check-check" viewBox="0 0 24 24"><path d="m2 13 4 4L14 9"/><path d="m11 15 1.5 1.5L22 7"/></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></symbol>
+    <symbol id="i-more-vertical" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="12" cy="19" r="1.4"/></symbol>
+    <symbol id="i-message" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-4-.9L3 21l1.8-4.6A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5Z"/></symbol>
+    <symbol id="i-message-dot" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-4-.9L3 21l1.8-4.6A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5Z"/><path d="M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01"/></symbol>
+    <symbol id="i-status" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18" opacity=".45"/></symbol>
+    <symbol id="i-updates" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9h10M7 13h6"/></symbol>
+    <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.4"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 5.2A3.4 3.4 0 0 1 16 12M18 20a6.6 6.6 0 0 0-1.6-4.3"/></symbol>
+    <symbol id="i-user-plus" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.6"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M19 6v6M16 9h6"/></symbol>
+    <symbol id="i-user-minus" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.6"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 9h6"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 20V4M6 10l6-6 6 6"/></symbol>
+    <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 4v16M6 14l6 6 6-6"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9Z"/><path d="M10.5 20a2 2 0 0 0 3 0"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1Z"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6l-7-3Z"/><path d="m9.5 12 1.8 1.8L15 10"/></symbol>
+    <symbol id="i-badge-check" viewBox="0 0 24 24"><path d="M12 2.25a9.75 9.75 0 1 1 0 19.5 9.75 9.75 0 0 1 0-19.5Z" fill="currentColor" stroke="none"/><path d="m7.8 12.2 2.65 2.65 5.75-5.7" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><path d="M6.5 3h-2A1.5 1.5 0 0 0 3 4.5C3 12.5 11.5 21 19.5 21a1.5 1.5 0 0 0 1.5-1.5v-2a1.4 1.4 0 0 0-1.1-1.4l-3-.6a1.4 1.4 0 0 0-1.4.5l-.9 1.1a13.5 13.5 0 0 1-6.2-6.2l1.1-.9a1.4 1.4 0 0 0 .5-1.4l-.6-3A1.4 1.4 0 0 0 6.5 3Z"/></symbol>
+    <symbol id="i-phone-off" viewBox="0 0 24 24"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45c1.12.42 2.29.68 3.49.79A2 2 0 0 1 22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.11 1.2.37 2.37.79 3.49a2 2 0 0 1-.45 2.11L8.09 9.91"/><path d="M22 2 2 22"/></symbol>
+    <symbol id="i-phone-hangup" viewBox="0 0 24 24"><path d="M12 9c-3.7 0-7.1 1.4-9.7 3.7a1.5 1.5 0 0 0-.1 2.2l1.6 1.6a1.5 1.5 0 0 0 2 .1l2.1-1.6a1.4 1.4 0 0 0 .6-1.2v-1.9c1.1-.3 2.3-.5 3.5-.5s2.4.2 3.5.5v1.9c0 .5.2.9.6 1.2l2.1 1.6a1.5 1.5 0 0 0 2-.1l1.6-1.6a1.5 1.5 0 0 0-.1-2.2C19.1 10.4 15.7 9 12 9Z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="6" width="12" height="12" rx="2.5"/><path d="m15 10 6-3.5v11L15 14"/></symbol>
+    <symbol id="i-video-off" viewBox="0 0 24 24"><path d="M15 10.5V8.5A2.5 2.5 0 0 0 12.5 6H8"/><path d="M3.5 6.6A2.5 2.5 0 0 0 3 8.5v7A2.5 2.5 0 0 0 5.5 18h7a2.5 2.5 0 0 0 2.2-1.3"/><path d="m15 11 6-3.5v9"/><path d="m3 3 18 18"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6"/></symbol>
+    <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="M15 5v-1a3 3 0 0 0-6 0v6"/><path d="M9 12.5a3 3 0 0 0 4.5 2.6"/><path d="M18.5 11a6.5 6.5 0 0 1-9.6 5.7M5.5 11a6.5 6.5 0 0 0 .9 3.3"/><path d="M12 17.5V21M9 21h6"/><path d="m3 3 18 18"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M21 3 10.5 13.5"/><path d="M21 3 14.5 21l-4-7.5L3 9.5 21 3Z"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="m4 18 5-5 4 4 3-3 4 4"/></symbol>
+    <symbol id="i-paperclip" viewBox="0 0 24 24"><path d="M21 11.5 12.6 20a5 5 0 0 1-7-7l8.3-8.4a3.4 3.4 0 0 1 4.8 4.8l-8.3 8.4a1.8 1.8 0 0 1-2.5-2.5l7.6-7.7"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"/><path d="M14 3v5h5"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5.5v13l11-6.5-11-6.5Z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 11l5 5 5-5M5 21h14"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20.5S3.5 15 3.5 9.2A4.7 4.7 0 0 1 12 6.4a4.7 4.7 0 0 1 8.5 2.8C20.5 15 12 20.5 12 20.5Z"/></symbol>
+    <symbol id="i-comment" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 21l1.9-5.4A8 8 0 1 1 21 12Z"/></symbol>
+    <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M6 3.5h12v17l-6-4-6 4v-17Z"/></symbol>
+    <symbol id="i-archive" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v4M8 3h8l-1 7 3 3v2H6v-2l3-3-1-7Z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 6.5h16M9 6.5V4h6v2.5M6.5 6.5 7.5 21h9l1-14.5"/><path d="M10.5 10v7M13.5 10v7"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3Z"/><path d="m13.5 6.5 3 3"/></symbol>
+    <symbol id="i-reply" viewBox="0 0 24 24"><path d="M9 7 4 12l5 5"/><path d="M4 12h10a6 6 0 0 1 6 6v1"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3l1.5-2h7L17 8h3a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-8A1.5 1.5 0 0 1 4 8Z"/><circle cx="12" cy="13" r="3.2"/></symbol>
+    <symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 7.7-1.7"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M15 4h3.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H15"/><path d="M10 8l-4 4 4 4M6 12h10"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M9.9 5.2A10.4 10.4 0 0 1 12 5c6 0 9.5 7 9.5 7a17.6 17.6 0 0 1-3.3 4.4"/><path d="M6.6 6.6C4 8.4 2.5 12 2.5 12S6 19 12 19a9.6 9.6 0 0 0 4.3-1"/><path d="m3 3 18 18"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16h.01"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14-4.5L4 8"/><path d="M4 5v3.5h3.5"/><path d="M4 13a8 8 0 0 0 14 4.5L20 16"/><path d="M20 19v-3.5h-3.5"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5"/><path d="M14 11a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.5-1.5"/></symbol>
+    <symbol id="i-hash" viewBox="0 0 24 24"><path d="M5 9h14M4 15h14M10 3 8 21M16 3l-2 18"/></symbol>
+    <symbol id="i-camera-switch" viewBox="0 0 24 24"><path d="M15 5.5h2A3.5 3.5 0 0 1 20.5 9v1"/><path d="M4 12v-2A3.5 3.5 0 0 1 7.5 6.5H9"/><path d="m6.5 8.5 2-2M15.5 17.5l2-2"/><path d="M12 8.5 14 6l-2-2.5"/><path d="M12 17.5 10 20l2 2.5"/></symbol>
+    <symbol id="i-at" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.6"/><path d="M15.6 12v1.4a2.6 2.6 0 0 0 5 1.1A9.6 9.6 0 1 0 17 20.4"/></symbol>
+    <symbol id="i-camera-plus" viewBox="0 0 24 24"><path d="M4 8h3l1.5-2h7L17 8h3a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-8A1.5 1.5 0 0 1 4 8Z"/><path d="M12 10.5v5M9.5 13h5"/></symbol>
+    <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M5 13v5.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V13"/></symbol>
+    <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4v-5Z"/><path d="M16 9a4 4 0 0 1 0 6"/></symbol>
+    <symbol id="i-volume-off" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4v-5Z"/><path d="m16 10 5 5M21 10l-5 5"/></symbol>
+    <symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/></symbol>
+    <symbol id="i-repeat" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></symbol>
+    <symbol id="i-quote" viewBox="0 0 24 24"><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.75-2-2-2H4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2 0 4-2 6-2 6h1Zm13 0c3 0 7-1 7-8V5c0-1.25-.75-2-2-2h-4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2 0 4-2 6-2 6h1Z"/></symbol>
+    <symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="m3 3 18 18"/><path d="M8.5 13.5a5 5 0 0 1 6-.8"/><path d="M5 10a10 10 0 0 1 4-2.3M2 7a15 15 0 0 1 4.5-2.5M22 7a15 15 0 0 0-7.5-3.4M19 10a10 10 0 0 0-3.5-2"/><path d="M12 20h.01"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4H9l2 2.5h7.5A2.5 2.5 0 0 1 21 9v9a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 18V6.5Z"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.2a2.7 2.7 0 0 1 5.2.9c0 1.8-2.7 2.3-2.7 4"/><path d="M12 17.5h.01"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4m0 0h11l-2 4.5L16 13H5"/></symbol>
+    <symbol id="i-forward" viewBox="0 0 24 24"><path d="m15 7 5 5-5 5"/><path d="M20 12H10a6 6 0 0 0-6 6v1"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
+    <symbol id="i-view-once" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-dasharray="3.5 2.5"/><path d="M11 8.5 12.5 7v9.5M10 16.5h4.5"/></symbol>
+    <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/><path d="M19 3v4M21 5h-4M5 17v4M7 19H3"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7 9 3 3-3 3M12.5 15H17"/></symbol>
+    <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx=".6"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+    <symbol id="i-keypad" viewBox="0 0 24 24"><circle cx="6.5" cy="5.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="5.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="17.5" cy="5.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="6.5" cy="11" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="11" r="1.4" fill="currentColor" stroke="none"/><circle cx="17.5" cy="11" r="1.4" fill="currentColor" stroke="none"/><circle cx="6.5" cy="16.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="16.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="17.5" cy="16.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="21" r="1.2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-phone-plus" viewBox="0 0 24 24"><path d="M6.5 3h-2A1.5 1.5 0 0 0 3 4.5C3 12.5 11.5 21 19.5 21a1.5 1.5 0 0 0 1.5-1.5v-2a1.4 1.4 0 0 0-1.1-1.4l-3-.6a1.4 1.4 0 0 0-1.4.5l-.9 1.1a13.5 13.5 0 0 1-6.2-6.2l1.1-.9a1.4 1.4 0 0 0 .5-1.4l-.6-3A1.4 1.4 0 0 0 6.5 3Z"/><path d="M17 4v6M14 7h6"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4.5M12 8h.01"/></symbol>
+    <symbol id="i-backspace" viewBox="0 0 24 24"><path d="M21 6H9l-6 6 6 6h12a1.5 1.5 0 0 0 1.5-1.5v-9A1.5 1.5 0 0 0 21 6Z"/><path d="m12.5 9.5 5 5M17.5 9.5l-5 5"/></symbol>
+    <symbol id="i-map-pin" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.8-6.5-11a6.5 6.5 0 1 1 13 0c0 5.2-6.5 11-6.5 11Z"/><circle cx="12" cy="10" r="2.4"/></symbol>
+  </defs>
+</svg>
+
+<div id="offline-banner" class="offline-banner hidden" role="status">
+  <svg class="icon"><use href="#i-wifi-off"></use></svg>
+  <span>You are offline — messages will reconnect automatically</span>
+</div>
+
+<!-- ============================================================= -->
+<!-- AUTH                                                          -->
+<!-- ============================================================= -->
+<div id="auth-screen" class="auth-screen">
+  <div class="auth-bg" aria-hidden="true"></div>
+  <div class="auth-card">
+    <div class="auth-brand">
+      <img src="assets/logo.jpg?v=5" alt="DARK CHAT logo" class="auth-logo">
+      <div>
+        <div class="auth-title">DARK CHAT</div>
+        <div class="auth-sub">Private, encrypted real-time messaging.</div>
+      </div>
+    </div>
+
+    <div id="auth-error" class="alert alert-error hidden" role="alert"></div>
+
+    <div id="nova-id-reveal" class="id-reveal hidden">
+      <div class="id-reveal-label">Your DARK CHAT ID</div>
+      <div class="id-reveal-value" id="revealed-nova-id"></div>
+      <button type="button" class="btn btn-ghost btn-sm" id="copy-id-btn">Copy ID</button>
+      <div class="id-reveal-hint">Save this - it is how friends find you. Your password is the only lock on your account.</div>
+      <button type="button" class="btn btn-primary btn-block" id="reveal-continue">Continue to DARK CHAT</button>
+    </div>
+
+    <form id="signup-form" class="auth-form" autocomplete="off" novalidate>
+      <label class="field">
+        <span class="field-label">Display name</span>
+        <input type="text" id="signup-name" placeholder="What should people call you?" maxlength="60" required autocomplete="off">
+      </label>
+      <label class="field">
+        <span class="field-label">Password</span>
+        <div class="input-wrap">
+          <input type="password" id="signup-password" placeholder="At least 6 characters" minlength="6" required autocomplete="new-password">
+          <button type="button" class="pwd-toggle" data-toggle-pwd="signup-password" aria-label="Show password">
+            <svg class="icon"><use href="#i-eye"></use></svg>
+          </button>
+        </div>
+      </label>
+      <button type="submit" class="btn btn-primary btn-block" id="signup-submit">Create my DARK CHAT ID</button>
+    </form>
+
+    <form id="login-form" class="auth-form hidden" autocomplete="off" novalidate>
+      <div id="login-credentials" class="stack">
+        <label class="field">
+          <span class="field-label">DARK CHAT ID or Email</span>
+          <input type="text" id="login-novaid" placeholder="Enter your DARK CHAT ID, phone, or email" required autocomplete="off">
+        </label>
+        <label class="field">
+          <span class="field-label">Password</span>
+          <div class="input-wrap">
+            <input type="password" id="login-password" placeholder="Your password" required autocomplete="current-password">
+            <button type="button" class="pwd-toggle" data-toggle-pwd="login-password" aria-label="Show password">
+              <svg class="icon"><use href="#i-eye"></use></svg>
+            </button>
+          </div>
+        </label>
+      </div>
+      <div id="login-2fa-section" class="hidden stack twofa-wrap">
+        <div class="twofa-card">
+          <div class="twofa-card-head">
+            <svg class="icon"><use href="#i-lock"></use></svg>
+            <b>Two-Step Verification</b>
+          </div>
+          <span class="muted">Enter the 6-digit security PIN for this account.</span>
+        </div>
+        <label class="field">
+          <span class="field-label">6-Digit Security PIN</span>
+          <input type="password" id="login-2fa-pin" placeholder="••••••" maxlength="6" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code">
+        </label>
+        <button type="button" class="btn btn-ghost btn-sm twofa-back" id="login-2fa-back">Back</button>
+      </div>
+      <button type="submit" class="btn btn-primary btn-block" id="login-submit">Log in</button>
+    </form>
+
+    <div class="auth-toggle">
+      <span id="toggle-to-login">Already have a DARK CHAT ID? <button type="button" class="link-btn">Log in</button></span>
+      <span id="toggle-to-signup" class="hidden">New here? <button type="button" class="link-btn">Create an account</button></span>
+    </div>
+    <div style="margin-top:12px;text-align:center">
+      <button type="button" class="link-btn" id="auth-support-btn" style="font-size:12.5px">Account, Login &amp; Security Support</button>
+      <br>
+      <button type="button" class="link-btn hidden" id="auth-server-btn" style="font-size:12px;margin-top:6px;display:inline-block">Change Server URL</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================================= -->
+<!-- APP SHELL                                                     -->
+<!-- ============================================================= -->
+<div id="app" class="app hidden">
+
+  <!-- CHATS -->
+  <section class="screen screen-list active" id="screen-chats" data-screen="chats" aria-label="Chats">
+    <header class="header">
+      <div class="header-left">
+        <button class="icon-btn" id="menu-btn" aria-label="Open menu" aria-expanded="false" aria-controls="side-drawer" title="Menu">
+          <svg class="icon"><use href="#i-menu"></use></svg>
+          <span class="badge hidden" id="chats-more-badge">0</span>
+        </button>
+        <button class="icon-btn back-btn hidden" id="archive-back-btn" aria-label="Back to all chats" title="Back to all chats">
+          <svg class="icon"><use href="#i-arrow-left"></use></svg>
+        </button>
+        <img src="assets/logo.jpg?v=5" alt="" class="header-brand-logo">
+        <div>
+          <div class="header-title">DARK CHAT</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="icon-btn header-circle-btn" id="header-status-quick-btn" aria-label="Status updates" title="Status">
+          <svg class="icon"><use href="#i-status"></use></svg>
+        </button>
+        <button type="button" class="icon-btn header-circle-btn" id="header-updates-quick-btn" aria-label="Updates feed" title="Updates">
+          <svg class="icon"><use href="#i-updates"></use></svg>
+        </button>
+      </div>
+    </header>
+    <label class="search floating-search-pill" for="chats-search">
+      <svg class="icon"><use href="#i-search"></use></svg>
+      <input id="chats-search" type="search" placeholder="Search" autocomplete="off">
+    </label>
+    <div class="folders-bar-wrap" id="chat-folders-row">
+      <div class="chips folders-chips" id="chat-filters">
+        <button class="chip active" data-filter="all" data-folder-id="all" data-label="All">All</button>
+        <button class="chip" data-filter="personal" data-folder-id="personal" data-label="Personal">Personal</button>
+        <button class="chip" data-filter="groups" data-folder-id="groups" data-label="Groups">Groups</button>
+        <button class="chip" data-filter="unread" data-folder-id="unread" data-label="Unread">Unread</button>
+        <button class="chip" data-filter="work" data-folder-id="work" data-label="Work">Work</button>
+      </div>
+      <button type="button" class="icon-btn folders-manage-btn" id="folders-manage-btn" aria-label="Manage chat folders" title="Manage chat folders">
+        <svg class="icon"><use href="#i-folder"></use></svg>
+      </button>
+    </div>
+    <div class="request-quick-strip hidden" id="chats-requests-strip"></div>
+    <div class="content scroll" id="chats-list" aria-live="polite"></div>
+    <button type="button" class="fab-primary" id="chats-new-fab" aria-label="New conversation" title="New conversation">
+      <svg class="icon"><use href="#i-plus"></use></svg>
+    </button>
+  </section>
+
+  <!-- CALLS -->
+  <section class="screen screen-list" id="screen-calls" data-screen="calls" aria-label="Calls" hidden>
+    <header class="header">
+      <div class="header-left"><div class="header-title">Calls</div></div>
+      <div class="header-actions">
+        <button type="button" class="icon-btn header-circle-btn" id="calls-keypad-top-btn" aria-label="Open keypad" title="Keypad">
+          <svg class="icon"><use href="#i-keypad"></use></svg>
+        </button>
+        <button type="button" class="icon-btn header-circle-btn" id="calls-refresh-btn" aria-label="Refresh calls" title="Refresh">
+          <svg class="icon"><use href="#i-refresh"></use></svg>
+        </button>
+      </div>
+    </header>
+    <label class="search floating-search-pill" for="calls-search">
+      <svg class="icon"><use href="#i-search"></use></svg>
+      <input id="calls-search" type="search" placeholder="Search calls" autocomplete="off">
+    </label>
+    <div class="content scroll" id="calls-list" aria-live="polite"></div>
+    <div class="calls-fab-stack">
+      <button type="button" class="fab-secondary" id="calls-new-fab" aria-label="Start a call" title="Start a call">
+        <svg class="icon"><use href="#i-phone-plus"></use></svg>
+      </button>
+      <button type="button" class="fab-secondary" id="calls-keypad-fab" aria-label="Open keypad" title="Keypad">
+        <svg class="icon"><use href="#i-keypad"></use></svg>
+      </button>
+    </div>
+  </section>
+
+  <!-- STATUS -->
+  <section class="screen screen-list" id="screen-status" data-screen="status" aria-label="Status" hidden>
+    <header class="header">
+      <div class="header-left">
+        <button type="button" class="icon-btn back" id="status-back-btn" aria-label="Back to Chats" title="Back to Chats">
+          <svg class="icon"><use href="#i-arrow-left"></use></svg>
+        </button>
+        <div class="header-title">Status</div>
+      </div>
+      <div class="header-actions">
+        <button class="icon-btn header-circle-btn" id="new-status-btn" aria-label="Create status" title="Create status">
+          <svg class="icon"><use href="#i-camera-plus"></use></svg>
+        </button>
+      </div>
+    </header>
+    <div class="content scroll" id="status-list" aria-live="polite"></div>
+    <div class="channels-section" aria-label="Channels">
+      <div class="settings-group-title">Channels</div>
+      <div id="channel-list" aria-live="polite"></div>
+    </div>
+    <div class="channels-section" aria-label="Find channels">
+      <div class="settings-group-title">Find channels</div>
+      <div id="channel-discover-list" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <!-- POSTS / UPDATES (DARKCHAT HOME) -->
+  <section class="screen screen-list" id="screen-posts" data-screen="posts" aria-label="Updates" hidden>
+    <header class="header home-header">
+      <div class="header-left">
+        <button type="button" class="icon-btn back" id="posts-back-btn" aria-label="Back to Chats" title="Back to Chats">
+          <svg class="icon"><use href="#i-arrow-left"></use></svg>
+        </button>
+        <div class="header-title">Updates</div>
+      </div>
+      <div class="header-actions">
+        <button class="icon-btn" id="home-refresh-btn" aria-label="Refresh feed" title="Refresh">
+          <svg class="icon"><use href="#i-refresh"></use></svg>
+        </button>
+      </div>
+    </header>
+    <div class="content scroll home-feed-scroll" id="posts-list" aria-live="polite"></div>
+  </section>
+
+  <!-- POST DETAIL CONVERSATION VIEW -->
+  <section class="screen chat-screen hidden" id="screen-post-detail" data-screen="post-detail" aria-label="Post Conversation">
+    <header class="header post-detail-header">
+      <div class="header-left">
+        <button type="button" class="icon-btn back" id="post-detail-back" aria-label="Back to Updates" title="Back to Updates">
+          <svg class="icon"><use href="#i-arrow-left"></use></svg>
+        </button>
+        <div class="header-title">Post</div>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="icon-btn" id="post-detail-share-btn" aria-label="Share post" title="Share post">
+          <svg class="icon"><use href="#i-share"></use></svg>
+        </button>
+      </div>
+    </header>
+    <div class="content scroll post-detail-content" id="post-detail-content" aria-live="polite"></div>
+    <form class="post-detail-reply-bar" id="post-detail-reply-form" autocomplete="off">
+      <input type="text" class="input grow" id="post-detail-reply-input" placeholder="Post your reply..." maxlength="500" autocomplete="off">
+      <button type="submit" class="btn btn-primary btn-sm" id="post-detail-reply-submit">Reply</button>
+    </form>
+  </section>
+
+  <!-- DISCOVER / CONTACTS -->
+  <section class="screen screen-list" id="screen-discover" data-screen="discover" aria-label="Contacts" hidden>
+    <header class="header">
+      <div class="header-left"><div class="header-title">Contacts</div></div>
+      <div class="header-actions">
+        <button class="icon-btn header-circle-btn" id="discover-friend-req-btn" aria-label="Friends Requests" title="Friends Requests">
+          <svg class="icon"><use href="#i-user-plus"></use></svg>
+          <span class="badge hidden" id="discover-friend-req-badge">0</span>
+        </button>
+      </div>
+    </header>
+    <label class="search floating-search-pill" for="discover-search">
+      <svg class="icon"><use href="#i-search"></use></svg>
+      <input id="discover-search" type="search" placeholder="Search" autocomplete="off">
+    </label>
+    <div class="content scroll" id="discover-scroll">
+      <div id="discover-me-hub"></div>
+      <div class="discover-count" id="discover-count" aria-live="polite"></div>
+      <div id="discover-list" aria-live="polite"></div>
+    </div>
+    <button type="button" class="fab-primary" id="discover-add-fab" aria-label="Add contact or send friend request" title="Add friend by DARK CHAT ID">
+      <svg class="icon"><use href="#i-plus"></use></svg>
+    </button>
+  </section>
+
+  <!-- FRIENDS REQUESTS -->
+  <section class="screen screen-list" id="screen-friend-requests" data-screen="friend-requests" aria-label="Friends Requests" hidden>
+    <header class="header">
+      <div class="header-left">
+        <button type="button" class="icon-btn back" id="fr-back-btn" aria-label="Back" title="Back">
+          <svg class="icon"><use href="#i-arrow-left"></use></svg>
+        </button>
+        <div class="header-title">Friends Requests</div>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="icon-btn" id="fr-add-btn" aria-label="Add Friend" title="Send friend request">
+          <svg class="icon"><use href="#i-user-plus"></use></svg>
+        </button>
+      </div>
+    </header>
+    <div class="tabs req-subtabs" id="fr-subtabs" role="tablist">
+      <button type="button" class="active" data-fr-tab="incoming">Incoming <span class="req-tab-count hidden" id="fr-tab-incoming-count">0</span></button>
+      <button type="button" data-fr-tab="sent">Sent <span class="req-tab-count hidden" id="fr-tab-sent-count">0</span></button>
+      <button type="button" data-fr-tab="friends">Friends <span class="req-tab-count hidden" id="fr-tab-friends-count">0</span></button>
+    </div>
+    <div class="content scroll" id="fr-list" aria-live="polite"></div>
+  </section>
+
+  <!-- MESSAGE REQUESTS -->
+  <section class="screen screen-list" id="screen-message-requests" data-screen="message-requests" aria-label="Message Requests" hidden>
+    <header class="header">
+      <div class="header-left">
+        <button type="button" class="icon-btn back" id="mr-back-btn" aria-label="Back to Chats" title="Back to Chats">
+          <svg class="icon"><use href="#i-arrow-left"></use></svg>
+        </button>
+        <div class="header-title">Message Requests</div>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="icon-btn" id="mr-refresh-btn" aria-label="Refresh message requests" title="Refresh">
+          <svg class="icon"><use href="#i-refresh"></use></svg>
+        </button>
+      </div>
+    </header>
+    <div class="tabs req-subtabs" id="mr-subtabs" role="tablist">
+      <button type="button" class="active" data-mr-tab="incoming">Inbox <span class="req-tab-count hidden" id="mr-tab-incoming-count">0</span></button>
+      <button type="button" data-mr-tab="sent">Sent <span class="req-tab-count hidden" id="mr-tab-sent-count">0</span></button>
+    </div>
+    <div class="content scroll" id="mr-list" aria-live="polite"></div>
+  </section>
+
+  <!-- PROFILE (UNTOUCHED) -->
+  <section class="screen screen-list" id="screen-profile" data-screen="profile" aria-label="Profile" hidden>
+    <div class="content scroll" id="profile-content"></div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section class="screen screen-list" id="screen-settings" data-screen="settings" aria-label="Settings" hidden>
+    <header class="header" id="settings-screen-header">
+      <div class="header-left">
+        <button type="button" class="icon-btn back hidden" id="settings-sub-back" aria-label="Back to Settings" title="Back">
+          <svg class="icon"><use href="#i-arrow-left"></use></svg>
+        </button>
+        <div class="header-title" id="settings-screen-title">Settings</div>
+      </div>
+    </header>
+    <div class="content scroll" id="settings-content" aria-live="polite"></div>
+  </section>
+
+  <!-- CHAT (conversation) -->
+  <section class="screen chat-screen" id="screen-chat" data-screen="chat" aria-label="Conversation" hidden>
+    <div class="chat-wallpaper" id="chat-wallpaper" aria-hidden="true"></div>
+    <header class="chat-header">
+      <button class="icon-btn back" id="chat-back" aria-label="Back">
+        <svg class="icon"><use href="#i-arrow-left"></use></svg>
+      </button>
+      <button class="chat-user" id="chat-user-btn">
+        <span class="avatar avatar-sm" id="chat-avatar"></span>
+        <span class="chat-user-info">
+          <span class="chat-user-name truncate" id="chat-title"></span>
+          <span class="chat-user-state truncate" id="chat-sub"></span>
+        </span>
+      </button>
+      <div class="chat-header-actions">
+        <button type="button" class="icon-btn" id="chat-call-btn" aria-label="Voice call" title="Voice call">
+          <svg class="icon"><use href="#i-phone"></use></svg>
+        </button>
+        <button type="button" class="icon-btn" id="chat-video-btn" aria-label="Video call" title="Video call">
+          <svg class="icon"><use href="#i-video"></use></svg>
+        </button>
+        <button type="button" class="icon-btn" id="chat-search-btn" aria-label="Search in conversation" title="Search in conversation">
+          <svg class="icon"><use href="#i-search"></use></svg>
+        </button>
+        <div class="header-menu-anchor chat-more-anchor" id="chat-more-wrap">
+          <button type="button" class="icon-btn" id="chat-more-btn" aria-label="Conversation options" aria-haspopup="menu" aria-expanded="false" aria-controls="chat-more-menu" title="Options">
+            <svg class="icon"><use href="#i-more-vertical"></use></svg>
+          </button>
+          <div class="header-submenu chat-more-popover hidden" id="chat-more-menu" role="menu" aria-label="Conversation options"></div>
+        </div>
+      </div>
+    </header>
+
+    <div class="chat-search-wrap hidden" id="chat-searchbar">
+      <div class="chat-searchbar">
+        <svg class="icon"><use href="#i-search"></use></svg>
+        <input id="chat-search-input" type="search" placeholder="Search messages, files, links, code..." autocomplete="off">
+        <button class="btn btn-primary btn-sm" id="chat-search-go" type="button">Find</button>
+        <button class="icon-btn" id="chat-search-close" aria-label="Close search"><svg class="icon"><use href="#i-x"></use></svg></button>
+      </div>
+      <div class="chips search-filter-chips" id="chat-search-filters">
+        <button type="button" class="chip active" data-search-filter="all">All</button>
+        <button type="button" class="chip" data-search-filter="media">Photos &amp; Videos</button>
+        <button type="button" class="chip" data-search-filter="files">Documents &amp; Files</button>
+        <button type="button" class="chip" data-search-filter="links">Links</button>
+        <button type="button" class="chip" data-search-filter="voice">Voice</button>
+        <button type="button" class="chip" data-search-filter="code">Code</button>
+      </div>
+    </div>
+
+    <div class="pinned-bar hidden" id="pinned-bar"></div>
+
+    <div class="group-call-banner hidden" id="group-call-banner">
+      <div class="group-call-banner-info">
+        <span class="group-call-banner-icon" id="group-call-banner-icon"><svg class="icon"><use href="#i-phone"></use></svg></span>
+        <div class="group-call-banner-text">
+          <span class="group-call-banner-title" id="group-call-banner-title">Ongoing Group Call</span>
+          <span class="group-call-banner-sub" id="group-call-banner-sub">Tap to join</span>
+        </div>
+      </div>
+      <button class="btn btn-primary btn-sm group-call-join-btn" id="group-call-banner-join" type="button">Join</button>
+    </div>
+
+    <div class="messages scroll" id="messages" aria-live="polite"></div>
+
+    <div class="typing-indicator hidden" id="typing-indicator"></div>
+
+    <div class="dark-pair-code-bar hidden" id="dark-pair-code-bar">
+      <input class="input" id="dark-pair-code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Enter Dark code" aria-label="Dark code">
+      <button class="btn btn-primary btn-sm" type="button" id="dark-pair-code-submit">Confirm</button>
+    </div>
+
+    <div class="reply-preview hidden" id="reply-preview">
+      <div class="reply-preview-body">
+        <span class="reply-preview-name" id="reply-preview-name"></span>
+        <span class="reply-preview-text truncate" id="reply-preview-text"></span>
+      </div>
+      <button class="icon-btn" id="reply-cancel" aria-label="Cancel reply"><svg class="icon"><use href="#i-x"></use></svg></button>
+    </div>
+
+    <div class="attachment-preview hidden" id="attachment-preview">
+      <div class="attachment-preview-inner" id="attachment-preview-inner"></div>
+      <div class="attachment-progress" id="attachment-progress"><span></span></div>
+      <button class="icon-btn" id="attachment-cancel" aria-label="Remove attachment"><svg class="icon"><use href="#i-x"></use></svg></button>
+    </div>
+
+    <div class="blocked-chat-notice hidden" id="blocked-chat-notice"></div>
+
+    <form class="composer" id="composer">
+      <!-- Active Voice Recording Bar (hidden by default) -->
+      <div class="voice-recording-bar hidden" id="voice-recording-bar" aria-label="Voice recording">
+        <div class="voice-rec-info">
+          <span class="voice-rec-dot" id="voice-rec-dot" aria-hidden="true"></span>
+          <span class="voice-rec-badge">REC</span>
+          <span class="voice-rec-timer" id="voice-rec-timer">0:00</span>
+        </div>
+        <div class="voice-rec-waveform-wrap">
+          <canvas id="voice-rec-canvas" class="voice-rec-canvas" width="220" height="36" aria-hidden="true"></canvas>
+        </div>
+        <div class="voice-rec-actions">
+          <button type="button" class="voice-btn voice-btn-cancel" id="voice-rec-cancel" aria-label="Cancel recording" title="Cancel recording">
+            <svg class="icon"><use href="#i-trash"></use></svg>
+          </button>
+          <button type="button" class="voice-btn voice-btn-stop" id="voice-rec-stop" aria-label="Stop recording" title="Stop &amp; preview">
+            <svg class="icon"><use href="#i-stop"></use></svg>
+          </button>
+          <button type="button" class="voice-btn voice-btn-send" id="voice-rec-send" aria-label="Send voice note" title="Send immediately">
+            <svg class="icon"><use href="#i-send"></use></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Voice Preview Bar (hidden by default) -->
+      <div class="voice-preview-bar hidden" id="voice-preview-bar" aria-label="Voice preview">
+        <button type="button" class="voice-btn voice-preview-play" id="voice-preview-play" aria-label="Play preview">
+          <svg class="icon" id="voice-preview-play-icon"><use href="#i-play"></use></svg>
+        </button>
+        <div class="voice-preview-track">
+          <div class="voice-preview-scrubber" id="voice-preview-scrubber" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">
+            <div class="voice-preview-bars" id="voice-preview-bars" aria-hidden="true"></div>
+            <div class="voice-preview-progress" id="voice-preview-progress"></div>
+          </div>
+          <span class="voice-preview-time" id="voice-preview-time">0:00</span>
+        </div>
+        <div class="voice-preview-actions">
+          <button type="button" class="voice-btn voice-btn-delete" id="voice-preview-delete" aria-label="Discard recording" title="Discard">
+            <svg class="icon"><use href="#i-trash"></use></svg>
+          </button>
+          <button type="button" class="voice-btn voice-btn-send" id="voice-preview-send" aria-label="Send voice note" title="Send voice note">
+            <svg class="icon"><use href="#i-send"></use></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- View Once active notice -->
+      <div class="view-once-banner hidden" id="view-once-banner">
+        <svg class="icon"><use href="#i-view-once"></use></svg>
+        <span><b>View Once active</b> · Recipient can open once. Screenshot prevention cannot be guaranteed on every device.</span>
+        <button type="button" class="icon-btn" id="view-once-banner-off" aria-label="Disable View Once"><svg class="icon"><use href="#i-x"></use></svg></button>
+      </div>
+
+      <!-- Standard Composer Input & Controls -->
+      <div class="composer-main-content" id="composer-main-content">
+        <div class="composer-bar-row">
+          <div class="composer-left-controls">
+            <button type="button" class="composer-icon-btn" id="composer-attach" aria-label="Add attachment" title="Attachments &amp; files"><svg class="icon"><use href="#i-plus"></use></svg></button>
+            <button type="button" class="composer-icon-btn" id="composer-code-btn" aria-label="Send code snippet" title="Send code snippet"><svg class="icon"><use href="#i-code"></use></svg></button>
+          </div>
+          <div class="composer-input-row">
+            <textarea id="composer-input" class="composer-input" rows="1" placeholder="Message" aria-label="Message" autocomplete="off"></textarea>
+            <button type="button" class="composer-icon-btn composer-inline-btn" id="composer-sticker" aria-label="Stickers" title="Stickers"><svg class="icon"><use href="#i-smile"></use></svg></button>
+          </div>
+          <div class="composer-right-controls">
+            <button type="button" class="composer-icon-btn" id="composer-view-once-btn" aria-label="Toggle View Once" aria-pressed="false" title="View Once message"><svg class="icon"><use href="#i-view-once"></use></svg></button>
+            <button type="button" class="composer-icon-btn" id="composer-voice" aria-label="Record voice note" title="Record voice note"><svg class="icon"><use href="#i-mic"></use></svg></button>
+          </div>
+        </div>
+        <div class="emoji-picker hidden" id="emoji-picker" aria-label="Custom emojis"></div>
+      </div>
+      <input type="file" id="attach-input" class="hidden">
+    </form>
+  </section>
+
+  <!-- CONTACT / CONVERSATION INFO (Full Screen) -->
+  <section class="screen contact-info-screen hidden" id="screen-contact-info" data-screen="contact-info" aria-label="Contact Info" hidden>
+    <header class="contact-info-header">
+      <button type="button" class="icon-btn back" id="contact-info-back" aria-label="Back to conversation" title="Back">
+        <svg class="icon"><use href="#i-arrow-left"></use></svg>
+      </button>
+      <div class="contact-info-header-title truncate" id="contact-info-title">Contact Info</div>
+      <div class="contact-info-header-actions" id="contact-info-header-actions"></div>
+    </header>
+    <div class="contact-info-scroll scroll" id="contact-info-body" aria-live="polite"></div>
+  </section>
+
+  <!-- AI ASSISTANT (Chat Pane just like DARK PAIR) -->
+  <section class="screen chat-screen ai-screen hidden" id="screen-ai" data-screen="ai" aria-label="DARK AI" hidden>
+    <div class="ai-sidebar-scrim hidden" id="ai-sidebar-scrim"></div>
+    <aside class="ai-sidebar" id="ai-sidebar" aria-label="AI conversation history">
+      <div class="ai-sidebar-top">
+        <div class="ai-sidebar-brand">
+          <span class="ai-brand-badge"><svg class="icon"><use href="#i-sparkles"></use></svg></span>
+          <span>DARK AI Threads</span>
+        </div>
+        <div class="ai-sidebar-top-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="ai-new-chat-btn" title="New AI conversation">
+            <svg class="icon"><use href="#i-plus"></use></svg><span>New</span>
+          </button>
+          <button type="button" class="icon-btn" id="ai-sidebar-close" aria-label="Close history">
+            <svg class="icon"><use href="#i-x"></use></svg>
+          </button>
+        </div>
+      </div>
+      <label class="ai-history-search" for="ai-history-search">
+        <svg class="icon"><use href="#i-search"></use></svg>
+        <input id="ai-history-search" type="search" placeholder="Search AI history..." autocomplete="off">
+      </label>
+      <div class="ai-conv-list scroll" id="ai-conv-list" aria-live="polite"></div>
+      <div class="ai-sidebar-foot">
+        <button type="button" class="btn btn-ghost btn-sm btn-block ai-clear-btn" id="ai-clear-history-btn">
+          <svg class="icon"><use href="#i-trash"></use></svg><span>Clear AI History</span>
+        </button>
+      </div>
+    </aside>
+
+    <div class="ai-main">
+      <header class="ai-header">
+        <div class="ai-header-left">
+          <button type="button" class="icon-btn back" id="ai-back-btn" aria-label="Back to chats" title="Back">
+            <svg class="icon"><use href="#i-arrow-left"></use></svg>
+          </button>
+          <span class="ai-header-avatar" aria-hidden="true"><svg class="icon"><use href="#i-sparkles"></use></svg></span>
+          <button type="button" class="ai-title-btn" id="ai-conv-title-btn" title="Click to rename conversation">
+            <span class="ai-conv-title truncate" id="ai-conv-title">DARK AI</span>
+            <svg class="icon ai-title-edit-ico"><use href="#i-edit"></use></svg>
+          </button>
+        </div>
+        <div class="ai-header-actions">
+          <button type="button" class="ai-model-btn" id="ai-model-btn" title="Select AI model">
+            <svg class="icon"><use href="#i-cpu"></use></svg>
+            <span class="truncate" id="ai-model-label">gpt-6-sol</span>
+            <svg class="icon ai-caret"><use href="#i-chevron-down"></use></svg>
+          </button>
+          <button type="button" class="ai-ws-toggle-btn" id="ai-workspace-toggle" title="Project Workspace">
+            <svg class="icon"><use href="#i-terminal"></use></svg>
+            <span class="ai-ws-btn-label">Workspace</span>
+            <span class="ai-ws-badge" id="ai-ws-count">0</span>
+          </button>
+          <button type="button" class="icon-btn" id="ai-sidebar-toggle" aria-label="AI threads history" title="AI Threads">
+            <svg class="icon"><use href="#i-clock"></use></svg>
+          </button>
+          <button type="button" class="icon-btn" id="ai-new-chat-top-btn" aria-label="New AI thread" title="New AI Thread">
+            <svg class="icon"><use href="#i-plus"></use></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="ai-status-banner hidden" id="ai-status-banner" role="status"></div>
+
+      <div class="ai-messages scroll" id="ai-messages" aria-live="polite"></div>
+
+      <div class="ai-composer-wrap">
+        <div class="ai-edit-banner hidden" id="ai-edit-banner">
+          <span>Editing previous message — sending will regenerate the reply</span>
+          <button type="button" class="icon-btn" id="ai-edit-cancel" aria-label="Cancel edit"><svg class="icon"><use href="#i-x"></use></svg></button>
+        </div>
+        <div class="ai-attach-strip hidden" id="ai-attach-strip"></div>
+        <form class="ai-composer" id="ai-composer">
+          <button type="button" class="composer-icon-btn" id="ai-attach-btn" aria-label="Attach files, images, code, or ZIP" title="Attach images, documents, code, or ZIP">
+            <svg class="icon"><use href="#i-paperclip"></use></svg>
+          </button>
+          <button type="button" class="composer-icon-btn" id="ai-voice-btn" aria-label="Voice input" title="Voice input (dictation)">
+            <svg class="icon"><use href="#i-mic"></use></svg>
+          </button>
+          <textarea id="ai-input" class="ai-input" rows="1" placeholder="Ask AI, debug code, analyze ZIPs, or manage workspace..." aria-label="AI prompt" autocomplete="off"></textarea>
+          <button type="button" class="ai-stop-btn hidden" id="ai-stop-btn" aria-label="Stop generation" title="Stop generation">
+            <svg class="icon"><use href="#i-stop"></use></svg>
+          </button>
+          <button type="submit" class="ai-send-btn" id="ai-send-btn" aria-label="Send message" title="Send">
+            <svg class="icon"><use href="#i-send"></use></svg>
+          </button>
+          <input type="file" id="ai-file-input" class="hidden" multiple>
+        </form>
+      </div>
+    </div>
+
+    <aside class="ai-workspace-panel hidden" id="ai-workspace-panel" aria-label="Project Workspace">
+      <div class="ai-ws-head">
+        <div class="ai-ws-head-row">
+          <select class="input ai-ws-select" id="ai-ws-select" aria-label="Select workspace"></select>
+          <button type="button" class="icon-btn" id="ai-ws-new-btn" title="New workspace"><svg class="icon"><use href="#i-plus"></use></svg></button>
+          <button type="button" class="icon-btn" id="ai-ws-download-zip" title="Download project as ZIP"><svg class="icon"><use href="#i-download"></use></svg></button>
+          <button type="button" class="icon-btn" id="ai-ws-close" aria-label="Close workspace"><svg class="icon"><use href="#i-x"></use></svg></button>
+        </div>
+      </div>
+      <div class="ai-ws-body">
+        <div class="ai-ws-files scroll" id="ai-ws-files"></div>
+        <div class="ai-ws-viewer" id="ai-ws-viewer">
+          <div class="ai-ws-empty">Select a workspace file to inspect, copy, edit, or download.</div>
+        </div>
+      </div>
+    </aside>
+  </section>
+
+  <!-- CALL -->
+  <section class="screen call-screen" id="screen-call" data-screen="call" aria-label="Call" hidden>
+    <div class="call-top">
+      <button class="call-top-btn" id="call-minimize" title="Minimize call" aria-label="Minimize call">
+        <svg class="icon"><use href="#i-chevron-down"></use></svg>
+      </button>
+      <div class="call-top-center">
+        <span class="call-peer-name truncate" id="call-peer-name"></span>
+        <span class="call-participants-count hidden" id="call-participants-count"></span>
+      </div>
+      <span class="call-mode" id="call-mode">VOICE</span>
+    </div>
+    <div class="call-stage" id="call-stage">
+      <video id="remote-video" class="call-video remote hidden" autoplay playsinline></video>
+      <video id="local-video" class="call-video local hidden" autoplay muted playsinline></video>
+      <audio id="remote-audio" autoplay></audio>
+      <div class="call-center" id="call-center">
+        <div class="call-avatar-wrap">
+          <div class="avatar avatar-xl" id="call-avatar"></div>
+          <div class="call-pulse" aria-hidden="true"></div>
+        </div>
+        <div class="call-name" id="call-name"></div>
+        <div class="call-state" id="call-state">Ringing...</div>
+      </div>
+      <!-- Group call responsive video grid -->
+      <div class="call-group-grid hidden" id="call-group-grid"></div>
+    </div>
+    <div class="call-controls" id="call-controls">
+      <button class="call-btn" id="call-mute" aria-label="Mute microphone" title="Mute microphone"><svg class="icon"><use href="#i-mic"></use></svg></button>
+      <button class="call-btn" id="call-speaker" aria-label="Turn speaker on" title="Audio speaker" aria-pressed="false"><svg class="icon"><use href="#i-volume-off"></use></svg></button>
+      <button class="call-btn" id="call-camera" aria-label="Toggle camera" title="Toggle camera"><svg class="icon"><use href="#i-video"></use></svg></button>
+      <button class="call-btn hidden" id="call-flip" aria-label="Switch camera" title="Switch camera"><svg class="icon"><use href="#i-camera-switch"></use></svg></button>
+      <button class="call-btn hidden" id="call-participants-btn" aria-label="Participants" title="Call participants"><svg class="icon"><use href="#i-users"></use></svg></button>
+      <button class="call-btn call-btn-danger" id="call-end" aria-label="End call" title="End call"><svg class="icon"><use href="#i-phone-hangup"></use></svg></button>
+    </div>
+    <div class="call-incoming" id="call-incoming" hidden>
+      <button class="call-btn call-btn-accept" id="call-accept" aria-label="Accept call"><svg class="icon"><use href="#i-phone"></use></svg></button>
+      <button class="call-btn call-btn-danger" id="call-decline" aria-label="Decline call"><svg class="icon"><use href="#i-phone-hangup"></use></svg></button>
+    </div>
+  </section>
+
+  <!-- FLOATING MINI CALL BAR -->
+  <div class="call-mini-bar hidden" id="call-mini-bar" role="region" aria-label="Active call">
+    <div class="call-mini-bar-content" id="call-mini-expand">
+      <div class="call-mini-dot"></div>
+      <div class="call-mini-info">
+        <span class="call-mini-name truncate" id="call-mini-name">Call</span>
+        <span class="call-mini-time" id="call-mini-time">00:00</span>
+      </div>
+    </div>
+    <div class="call-mini-actions">
+      <button class="call-mini-btn" id="call-mini-mute" aria-label="Mute microphone" title="Mute"><svg class="icon"><use href="#i-mic"></use></svg></button>
+      <button class="call-mini-btn call-mini-danger" id="call-mini-end" aria-label="End call" title="End call"><svg class="icon"><use href="#i-phone-hangup"></use></svg></button>
+    </div>
+  </div>
+
+  <!-- BOTTOM NAV (Mobile Floating Pill / Desktop Left Rail) -->
+  <nav class="bottom-nav" aria-label="Primary">
+    <div class="nav-brand-rail" aria-hidden="true">
+      <img src="assets/logo.jpg?v=5" alt="DARK CHAT">
+    </div>
+    <button class="nav active" data-tab="chats"><span class="nav-pill"><svg class="icon"><use href="#i-message-dot"></use></svg><small>Chats</small><span class="nav-dot hidden" id="nav-dot-chats"></span></span></button>
+    <button class="nav" data-tab="calls"><span class="nav-pill"><svg class="icon"><use href="#i-phone"></use></svg><small>Calls</small></span></button>
+    <button class="nav" data-tab="discover"><span class="nav-pill"><svg class="icon"><use href="#i-users"></use></svg><small>Contacts</small></span></button>
+    <button class="nav" data-tab="settings"><span class="nav-pill"><svg class="icon"><use href="#i-settings"></use></svg><small>Settings</small></span></button>
+  </nav>
+</div>
+
+<aside class="side-drawer" id="side-drawer" aria-label="Account menu" aria-hidden="true">
+  <div class="drawer-scrim" id="drawer-scrim"></div>
+  <div class="drawer-panel">
+    <div class="drawer-profile" id="drawer-profile-btn">
+      <div class="drawer-avatar-wrap"><span class="avatar avatar-lg" id="drawer-avatar"></span><span class="drawer-camera"><svg class="icon"><use href="#i-camera"></use></svg></span></div>
+      <div class="drawer-name" id="drawer-name">DARK CHAT</div>
+      <div class="drawer-handle" id="drawer-handle"></div>
+    </div>
+    <div class="drawer-group"><span class="drawer-section-label">Shortcuts</span>
+      <button class="drawer-row hidden" id="drawer-admin"><span class="drawer-row-icon red"><svg class="icon"><use href="#i-shield"></use></svg></span><span>Admin Panel</span></button>
+      <button class="drawer-row" id="new-chat-btn"><span class="drawer-row-icon blue"><svg class="icon"><use href="#i-plus"></use></svg></span><span>New Chat</span></button>
+      <button class="drawer-row" id="new-group-btn"><span class="drawer-row-icon green"><svg class="icon"><use href="#i-users"></use></svg></span><span>New Group</span></button>
+      <button class="drawer-row" id="chats-global-search-btn"><span class="drawer-row-icon purple"><svg class="icon"><use href="#i-search"></use></svg></span><span>Search Messages</span></button>
+      <button class="drawer-row" id="notifications-btn"><span class="drawer-row-icon orange"><svg class="icon"><use href="#i-bell"></use></svg></span><span class="grow" style="text-align:left">Notifications</span><span class="drawer-badge hidden" id="notif-badge">0</span></button>
+      <button class="drawer-row" data-drawer-tab="profile"><span class="drawer-row-icon pink"><svg class="icon"><use href="#i-user"></use></svg></span><span>My Profile</span></button>
+      <button class="drawer-row" id="drawer-saved"><span class="drawer-row-icon blue"><svg class="icon"><use href="#i-bookmark"></use></svg></span><span>Saved Messages</span></button>
+      <button class="drawer-row" data-drawer-filter="archived"><span class="drawer-row-icon yellow"><svg class="icon"><use href="#i-archive"></use></svg></span><span>Archived Chats</span></button>
+      <button class="drawer-row" data-drawer-tab="discover"><span class="drawer-row-icon orange"><svg class="icon"><use href="#i-users"></use></svg></span><span>Contacts</span></button>
+      <button class="drawer-row" id="drawer-friend-requests" data-drawer-tab="friend-requests"><span class="drawer-row-icon cyan"><svg class="icon"><use href="#i-user-plus"></use></svg></span><span class="grow" style="text-align:left">Friends Requests</span><span class="drawer-badge hidden" id="drawer-friend-req-badge">0</span></button>
+      <button class="drawer-row" id="drawer-message-requests" data-drawer-tab="message-requests"><span class="drawer-row-icon purple"><svg class="icon"><use href="#i-message"></use></svg></span><span class="grow" style="text-align:left">Message Requests</span><span class="drawer-badge hidden" id="drawer-msg-req-badge">0</span></button>
+      <button class="drawer-row" id="drawer-calls"><span class="drawer-row-icon green"><svg class="icon"><use href="#i-phone"></use></svg></span><span>Calls</span></button>
+    </div>
+    <div class="drawer-group"><span class="drawer-section-label">DARK CHAT</span>
+      <button class="drawer-row" id="drawer-ai"><span class="drawer-row-icon purple"><svg class="icon"><use href="#i-sparkles"></use></svg></span><span>DARK AI</span></button>
+      <button class="drawer-row" data-drawer-tab="status"><span class="drawer-row-icon cyan"><svg class="icon"><use href="#i-status"></use></svg></span><span>Status</span></button>
+      <button class="drawer-row" data-drawer-tab="posts"><span class="drawer-row-icon purple"><svg class="icon"><use href="#i-updates"></use></svg></span><span>Updates</span></button>
+      <button class="drawer-row" id="drawer-support"><span class="drawer-row-icon blue"><svg class="icon"><use href="#i-help"></use></svg></span><span>Help &amp; Support</span></button>
+      <button class="drawer-row hidden" id="drawer-install"><span class="drawer-row-icon red"><svg class="icon"><use href="#i-download"></use></svg></span><span>Install App</span></button>
+    </div>
+    <div class="drawer-footer">
+      <button class="drawer-settings" id="drawer-settings"><svg class="icon"><use href="#i-settings"></use></svg><span>Settings</span></button>
+      <div class="drawer-version">
+        <img src="assets/logo.jpg?v=5" alt="" class="drawer-version-logo">
+        <span>DARK CHAT · v3.0</span>
+      </div>
+    </div>
+  </div>
+</aside>
+
+<!-- ============================================================= -->
+<!-- OVERLAYS                                                      -->
+<!-- ============================================================= -->
+<div class="overlay" id="overlay" hidden>
+  <div class="sheet scroll" id="sheet" role="dialog" aria-modal="true"></div>
+</div>
+
+<div class="viewer" id="viewer" hidden></div>
+
+<div class="toast-host" id="toast-host" aria-live="polite"></div>
+
+<script type="module" src="js/app.js?v=24"></script>
+</body>
+</html>

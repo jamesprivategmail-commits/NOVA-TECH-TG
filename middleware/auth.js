@@ -1,5 +1,4 @@
-const jwt = require('jsonwebtoken');
-const { JWT_SECRET } = require('../config/secrets');
+const { verifyJwtToken } = require('../config/secrets');
 const { getUserById } = require('../db/firebase');
 
 function parseCookies(cookieHeader) {
@@ -51,7 +50,7 @@ async function resolveAuthUser(req) {
   const token = getTokenFromRequest(req);
   if (!token) return null;
   try {
-    const payload = jwt.verify(token, JWT_SECRET);
+    const payload = verifyJwtToken(token);
     const user = await getUserById(payload.id);
     if (!user || user.is_banned) return { payload, user, banned: Boolean(user?.is_banned) };
     return { payload, user, banned: false };
@@ -74,14 +73,14 @@ async function requireAuth(req, res, next) {
   let payload = null;
   for (const cand of candidates) {
     try {
-      payload = jwt.verify(cand, JWT_SECRET);
+      payload = verifyJwtToken(cand);
       break;
     } catch {
       payload = null;
     }
   }
   if (!payload) {
-    return res.status(401).json({ error: 'Invalid or expired session' });
+    return res.status(401).json({ error: 'Please log in to continue' });
   }
 
   let user;

@@ -6127,3 +6127,438 @@ body.theme-light .ci-row.is-danger {
   }
 }
 
+/* ==========================================================================
+   CUSTOM ATTACHMENT & MEDIA SHEET + IN-APP CAMERA + LOCATION/CONTACT CARDS
+   ========================================================================== */
+.attach-sheet-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 4px;
+}
+.attach-actions-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  padding: 6px 14px 2px;
+}
+.attach-action-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  background: transparent;
+  border: 0;
+  padding: 4px 2px;
+  color: var(--ink);
+  cursor: pointer;
+  border-radius: 14px;
+  transition: transform 0.14s ease, opacity 0.14s ease;
+}
+.attach-action-btn:active {
+  transform: scale(0.94);
+}
+.attach-action-circle {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #edf1f6;
+  color: #364152;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+body.theme-dark .attach-action-circle,
+:root[data-theme="dark"] .attach-action-circle {
+  background: rgba(255, 255, 255, 0.09);
+  color: #e4e8f0;
+}
+.attach-action-circle .icon {
+  width: 24px;
+  height: 24px;
+}
+.attach-action-btn:hover .attach-action-circle {
+  background: rgba(26, 115, 232, 0.14);
+  color: #1a73e8;
+}
+.attach-action-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.attach-media-section {
+  padding: 0 8px 10px;
+}
+.attach-media-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  max-height: 46vh;
+  overflow-y: auto;
+  border-radius: 12px;
+}
+.attach-media-tile {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border: 0;
+  padding: 0;
+  background: var(--surface2, #e9edf3);
+  border-radius: 6px;
+  overflow: hidden;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.attach-media-tile img,
+.attach-media-tile video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.16s ease, filter 0.16s ease;
+}
+.attach-media-tile.selected img,
+.attach-media-tile.selected video {
+  transform: scale(0.93);
+  filter: brightness(0.86);
+  border-radius: 6px;
+}
+.attach-media-check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 23px;
+  height: 23px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  background: rgba(0, 0, 0, 0.24);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+.attach-media-check.checked {
+  background: #1a73e8;
+  border-color: #ffffff;
+}
+.attach-media-vid-tag {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.56);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+}
+.attach-media-vid-tag .icon {
+  width: 12px;
+  height: 12px;
+}
+.attach-media-tile.is-add-tile {
+  flex-direction: column;
+  display: flex;
+  gap: 4px;
+  border: 1.5px dashed var(--line);
+  background: var(--surface2);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.attach-media-tile.is-add-tile .icon {
+  width: 22px;
+  height: 22px;
+}
+.attach-media-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 14px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+  background: var(--surface2);
+  border-radius: 8px;
+}
+.attach-sheet-sendbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+}
+.attach-sheet-sendbar .composer-icon-btn.active {
+  color: #1a73e8;
+  background: rgba(26, 115, 232, 0.12);
+}
+
+/* In-App Camera Modal */
+.camera-modal {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #07090d;
+  color: #ffffff;
+}
+.camera-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 10px;
+  z-index: 3;
+}
+.camera-circle-btn {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.camera-circle-btn.active {
+  background: #1a73e8;
+}
+.camera-rec-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(220, 38, 38, 0.86);
+  font-size: 13px;
+  font-weight: 700;
+}
+.camera-rec-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ffffff;
+}
+.camera-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 8px 12px;
+  overflow: hidden;
+}
+.camera-live,
+.camera-preview {
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+  object-fit: cover;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.camera-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  padding: 24px;
+}
+.camera-bottom {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px calc(22px + env(safe-area-inset-bottom, 0px));
+}
+.camera-modes {
+  display: inline-flex;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.1);
+  padding: 4px;
+  border-radius: 999px;
+}
+.camera-mode-btn {
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 16px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.camera-mode-btn.active {
+  background: #ffffff;
+  color: #0b0e14;
+}
+.camera-shutter-row {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.camera-shutter {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  border: 4px solid #ffffff;
+  background: rgba(255, 255, 255, 0.25);
+  cursor: pointer;
+  position: relative;
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+.camera-shutter:active {
+  transform: scale(0.92);
+}
+.camera-shutter.is-video {
+  background: #ef4444;
+}
+.camera-shutter.recording {
+  background: #ef4444;
+  border-radius: 22px;
+}
+.camera-send-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px calc(16px + env(safe-area-inset-bottom, 0px));
+  background: rgba(12, 16, 24, 0.94);
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+.camera-caption-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 40px;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  padding: 0 14px;
+  font-size: 14px;
+}
+
+/* Location Picker & Shared Location Message Card */
+.loc-picker-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--surface2);
+  border: 1px solid var(--line);
+}
+.loc-picker-status-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.loc-card {
+  min-width: 220px;
+  max-width: 280px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.05);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  margin-bottom: 4px;
+}
+body.theme-dark .loc-card,
+:root[data-theme="dark"] .loc-card {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+.loc-card-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+}
+.loc-card-pin {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: rgba(26, 115, 232, 0.15);
+  color: #1a73e8;
+  display: grid;
+  place-items: center;
+  flex: 0 0 36px;
+}
+.loc-card-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.loc-card-meta small {
+  font-size: 12px;
+  opacity: 0.78;
+}
+.loc-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  border-top: 1px solid rgba(128, 128, 128, 0.18);
+  font-size: 11.5px;
+}
+.loc-card-coords {
+  opacity: 0.75;
+  font-family: var(--mono, monospace);
+}
+.loc-card-open {
+  font-weight: 700;
+  color: #1a73e8;
+  text-decoration: none;
+}
+
+/* Shared Contact Message Card */
+.contact-card-msg {
+  min-width: 220px;
+  max-width: 280px;
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: rgba(0, 0, 0, 0.045);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  margin-bottom: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+body.theme-dark .contact-card-msg,
+:root[data-theme="dark"] .contact-card-msg {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+.contact-card-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.contact-card-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.contact-card-info small {
+  font-size: 12px;
+  opacity: 0.78;
+}
+.contact-card-actions {
+  display: flex;
+  gap: 8px;
+}
+.contact-card-actions .btn {
+  flex: 1 1 auto;
+}
+
+

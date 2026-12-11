@@ -7,6 +7,7 @@ const {
   getUserById,
   getUserByNovaId,
   getUserByEmail,
+  findLoginCandidates,
   updateUser,
   uploadToStorage,
   getFriendsCount
@@ -107,25 +108,23 @@ router.post('/signup', async (req, res) => {
 router.post('/login', async (req, res) => {
   try {
     const { novaId, password, twoFactorPin } = req.body;
-    if (!novaId || !password) return res.status(400).json({ error: 'DARK CHAT ID (or email) and password are required' });
+    if (!novaId || !password) return res.status(400).json({ error: 'DARK CHAT ID, name, or email and password are required' });
 
     const rawIdentifier = String(novaId).replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
-    const cleanId = rawIdentifier.toUpperCase();
+    const candidates = await findLoginCandidates(rawIdentifier);
+    if (!candidates.length) {
+      return res.status(401).json({ error: 'Account not found or wrong password' });
+    }
+
     let user = null;
-    if (rawIdentifier.includes('@')) {
-      user = await getUserByEmail(rawIdentifier);
+    for (const cand of candidates) {
+      if (cand?.password_hash && await bcrypt.compare(String(password), cand.password_hash)) {
+        user = cand;
+        break;
+      }
     }
-    if (!user) {
-      user = await getUserByNovaId(cleanId);
-    }
+
     if (!user) return res.status(401).json({ error: 'Wrong DARK CHAT ID, email, or password' });
-
-    let ok = false;
-    if (user.password_hash) {
-      ok = await bcrypt.compare(password, user.password_hash);
-    }
-
-    if (!ok) return res.status(401).json({ error: 'Wrong DARK CHAT ID, email, or password' });
 
     if (user.is_banned) {
       return res.status(403).json({ error: user.ban_reason ? `Account banned: ${user.ban_reason}` : 'Your account has been banned.' });

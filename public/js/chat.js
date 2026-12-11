@@ -1018,10 +1018,63 @@ function voicePlayerHtml(msg) {
   </div>`;
 }
 
+function locationCardHtml(msg) {
+  const loc = msg.location;
+  if (!loc || !Number.isFinite(Number(loc.lat)) || !Number.isFinite(Number(loc.lng))) return '';
+  const lat = Number(loc.lat);
+  const lng = Number(loc.lng);
+  const coords = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+  const mapUrl = `https://maps.google.com/?q=${encodeURIComponent(`${lat},${lng}`)}`;
+  const title = loc.label || 'Shared location';
+  const sub = loc.address || (loc.accuracy ? `${coords} · ±${loc.accuracy}m` : coords);
+  return `<div class="loc-card">
+    <div class="loc-card-banner">
+      <span class="loc-card-pin">${icon('map-pin')}</span>
+      <div class="loc-card-meta">
+        <b class="truncate">${escapeHtml(title)}</b>
+        <small class="truncate">${escapeHtml(sub)}</small>
+      </div>
+    </div>
+    <div class="loc-card-foot">
+      <span class="loc-card-coords">${escapeHtml(coords)}</span>
+      <a class="loc-card-open" href="${escapeHtml(mapUrl)}" target="_blank" rel="noopener noreferrer" data-loc-link="1">Open Maps</a>
+    </div>
+  </div>`;
+}
+
+function sharedContactCardHtml(msg) {
+  const c = msg.shared_contact;
+  if (!c) return '';
+  const name = c.displayName || c.display_name || 'DARK CHAT User';
+  const novaId = c.novaId || c.nova_id || '';
+  const uid = c.id || '';
+  return `<div class="contact-card-msg">
+    <div class="contact-card-top">
+      ${avatar({ displayName: name, avatarUrl: c.avatarUrl || c.avatar_url, avatarColor: c.avatarColor || c.avatar_color || '#1a73e8' }, { size: 'sm' })}
+      <div class="contact-card-info">
+        <b class="truncate">${escapeHtml(name)} ${verifyBadge(c.isVerified ?? c.is_verified)}</b>
+        ${novaId ? `<small class="truncate">${escapeHtml(novaId)}</small>` : '<small>DARK CHAT Contact</small>'}
+      </div>
+    </div>
+    <div class="contact-card-actions">
+      <button type="button" class="btn btn-primary btn-sm" data-contact-dm="${escapeHtml(novaId)}" data-contact-uid="${escapeHtml(uid)}" data-contact-name="${escapeHtml(name)}">${icon('message')}<span>Message</span></button>
+      ${uid ? `<button type="button" class="btn btn-ghost btn-sm" data-open-sender="${escapeHtml(uid)}">Profile</button>` : ''}
+    </div>
+  </div>`;
+}
+
 function mediaHtml(msg) {
   if (msg.view_once) return '';
   if (msg.code_snippet) {
     return codeSnippetBubbleHtml(msg.code_snippet, { msgId: msg.id });
+  }
+  if (msg.location || msg.media_type === 'location') {
+    const locHtml = locationCardHtml(msg);
+    if (locHtml) return locHtml;
+  }
+  if (msg.shared_contact || msg.media_type === 'contact') {
+    const contactHtml = sharedContactCardHtml(msg);
+    if (contactHtml) return contactHtml;
   }
   const url = messageMediaUrl(msg);
   const type = msg.media_type;
@@ -1108,7 +1161,7 @@ function replyQuoteHtml(msg) {
     ? 'This message was deleted'
     : target.view_once
       ? '👁️ View once message'
-      : (target.content || (target.code_snippet ? `💻 ${target.code_snippet.filename || 'Code'}` : (target.media_type === 'voice' ? `🎤 Voice note (${formatDuration(target.media_duration || 0)})` : (target.file_name || (target.media_type ? 'Attachment' : '')))));
+      : (target.content || (target.code_snippet ? `💻 ${target.code_snippet.filename || 'Code'}` : (target.location ? `📍 ${target.location.label || 'Location'}` : (target.shared_contact ? `👤 ${target.shared_contact.displayName || 'Contact'}` : (target.media_type === 'voice' ? `🎤 Voice note (${formatDuration(target.media_duration || 0)})` : (target.file_name || (target.media_type ? 'Attachment' : '')))))));
   return `${statusQuote}<div class="reply-quote is-clickable" data-reply-jump="${escapeHtml(msg.reply_to_id)}"><span class="who">${escapeHtml(who)}</span><div class="truncate">${escapeHtml(text)}</div></div>`;
 }
 
@@ -1251,6 +1304,8 @@ function pinnedPreviewText(m) {
   if (m.view_once) return '👁️ View once message';
   if (m.content) return m.content;
   if (m.code_snippet) return `💻 ${m.code_snippet.filename || m.code_snippet.language || 'Code snippet'}`;
+  if (m.location) return `📍 ${m.location.label || 'Shared location'}`;
+  if (m.shared_contact) return `👤 ${m.shared_contact.displayName || 'Shared contact'}`;
   if (m.file_name) return `📎 ${m.file_name}`;
   return m.media_type ? `[${m.media_type}]` : 'Attachment';
 }
@@ -1453,7 +1508,7 @@ export function onIncomingMessage(msg) {
   if (conv) {
     conv.last_message = msg.view_once
       ? '👁️ View once message'
-      : (msg.content || (msg.code_snippet ? `💻 ${msg.code_snippet.language || 'Code'} snippet` : (msg.file_name ? `📎 ${msg.file_name}` : (msg.media_type ? 'Attachment' : ''))));
+      : (msg.content || (msg.code_snippet ? `💻 ${msg.code_snippet.language || 'Code'} snippet` : (msg.location ? `📍 ${msg.location.label || 'Location'}` : (msg.shared_contact ? `👤 ${msg.shared_contact.displayName || 'Contact'}` : (msg.file_name ? `📎 ${msg.file_name}` : (msg.media_type ? 'Attachment' : ''))))));
     conv.last_message_at = msg.created_at;
     conv.last_sender_id = msg.sender_id;
     conv.marked_unread = false;
@@ -1526,34 +1581,993 @@ function clearAttachment(resetInput = true) {
   updateComposerActionState();
 }
 
-function openAttachmentMenuSheet() {
+const RECENT_MEDIA_DB = 'darkchat_recent_media_v1';
+const RECENT_MEDIA_STORE = 'items';
+
+function openRecentMediaDb() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') return reject(new Error('IndexedDB unavailable'));
+    const req = indexedDB.open(RECENT_MEDIA_DB, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(RECENT_MEDIA_STORE)) {
+        db.createObjectStore(RECENT_MEDIA_STORE, { keyPath: 'id' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('IndexedDB failed'));
+  });
+}
+
+async function loadRecentMediaCache() {
+  try {
+    const db = await openRecentMediaDb();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(RECENT_MEDIA_STORE, 'readonly');
+      const store = tx.objectStore(RECENT_MEDIA_STORE);
+      const req = store.getAll();
+      req.onsuccess = () => {
+        const items = Array.isArray(req.result) ? req.result : [];
+        items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        resolve(items.slice(0, 30));
+      };
+      req.onerror = () => resolve([]);
+    });
+  } catch {
+    return [];
+  }
+}
+
+async function saveRecentMediaItems(newItems = []) {
+  const valid = (newItems || []).filter((it) => it && it.dataUrl && it.dataUrl.length <= 10 * 1024 * 1024);
+  if (!valid.length) return;
+  try {
+    const db = await openRecentMediaDb();
+    await new Promise((resolve) => {
+      const tx = db.transaction(RECENT_MEDIA_STORE, 'readwrite');
+      const store = tx.objectStore(RECENT_MEDIA_STORE);
+      for (const item of valid) {
+        store.put({
+          id: item.id,
+          kind: item.kind || 'image',
+          mime: item.mime || 'image/jpeg',
+          name: item.name || 'media',
+          size: Number(item.size) || 0,
+          dataUrl: item.dataUrl,
+          createdAt: item.createdAt || Date.now()
+        });
+      }
+      const allReq = store.getAll();
+      allReq.onsuccess = () => {
+        const all = (allReq.result || []).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        for (const extra of all.slice(30)) {
+          store.delete(extra.id);
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch { /* ignore quota or private mode */ }
+}
+
+async function collectGalleryMediaItems() {
+  const recents = await loadRecentMediaCache();
+  const seen = new Set();
+  const items = [];
+
+  for (const r of recents) {
+    if (!r?.dataUrl || seen.has(r.dataUrl)) continue;
+    seen.add(r.dataUrl);
+    items.push({
+      id: r.id,
+      kind: r.kind === 'video' ? 'video' : 'image',
+      mime: r.mime || (r.kind === 'video' ? 'video/mp4' : 'image/jpeg'),
+      name: r.name || (r.kind === 'video' ? 'video.mp4' : 'photo.jpg'),
+      size: Number(r.size) || 0,
+      dataUrl: r.dataUrl,
+      remoteUrl: null,
+      previewUrl: r.dataUrl,
+      createdAt: r.createdAt || Date.now()
+    });
+  }
+
+  for (const list of Object.values(state.messages || {})) {
+    if (!Array.isArray(list)) continue;
+    for (const m of list) {
+      if (!m || m.deleted_for_everyone || m.view_once) continue;
+      if (m.media_type !== 'image' && m.media_type !== 'video') continue;
+      const rawUrl = m.media_url || m.media_data;
+      if (!rawUrl || typeof rawUrl !== 'string') continue;
+      const resolved = mediaSrc(rawUrl);
+      if (!resolved || seen.has(resolved)) continue;
+      seen.add(resolved);
+      items.push({
+        id: `msg_${m.id}`,
+        kind: m.media_type,
+        mime: m.media_mime || (m.media_type === 'video' ? 'video/mp4' : 'image/jpeg'),
+        name: m.file_name || m.media_name || (m.media_type === 'video' ? 'video.mp4' : 'photo.jpg'),
+        size: Number(m.file_size) || 0,
+        dataUrl: resolved.startsWith('data:') ? resolved : null,
+        remoteUrl: resolved.startsWith('data:') ? null : rawUrl,
+        previewUrl: resolved,
+        createdAt: new Date(m.created_at || 0).getTime() || 0
+      });
+    }
+  }
+
+  for (const s of state.statuses || []) {
+    if (!s?.media_url || (s.media_type !== 'image' && s.media_type !== 'video')) continue;
+    const resolved = mediaSrc(s.media_url);
+    if (!resolved || seen.has(resolved)) continue;
+    seen.add(resolved);
+    items.push({
+      id: `st_${s.id}`,
+      kind: s.media_type,
+      mime: s.media_mime || (s.media_type === 'video' ? 'video/mp4' : 'image/jpeg'),
+      name: s.media_type === 'video' ? 'status.mp4' : 'status.jpg',
+      size: 0,
+      dataUrl: resolved.startsWith('data:') ? resolved : null,
+      remoteUrl: resolved.startsWith('data:') ? null : s.media_url,
+      previewUrl: resolved,
+      createdAt: new Date(s.created_at || 0).getTime() || 0
+    });
+  }
+
+  for (const p of state.posts || []) {
+    const rawList = Array.isArray(p?.media_items) && p.media_items.length
+      ? p.media_items
+      : (p?.image_url ? [{ url: p.image_url, mime: p.image_mime || 'image/jpeg', type: String(p.image_mime || '').startsWith('video/') ? 'video' : 'image' }] : []);
+    rawList.forEach((mi, idx) => {
+      if (!mi?.url) return;
+      const resolved = mediaSrc(mi.url);
+      if (!resolved || seen.has(resolved)) return;
+      seen.add(resolved);
+      items.push({
+        id: `post_${p.id}_${idx}`,
+        kind: mi.type === 'video' ? 'video' : 'image',
+        mime: mi.mime || (mi.type === 'video' ? 'video/mp4' : 'image/jpeg'),
+        name: mi.type === 'video' ? 'clip.mp4' : 'photo.jpg',
+        size: 0,
+        dataUrl: resolved.startsWith('data:') ? resolved : null,
+        remoteUrl: resolved.startsWith('data:') ? null : mi.url,
+        previewUrl: resolved,
+        createdAt: new Date(p.created_at || 0).getTime() || 0
+      });
+    });
+  }
+
+  items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  return items.slice(0, 36);
+}
+
+async function sendMediaBatch(items, { caption = '', viewOnce = false } = {}) {
   const conv = state.activeConv;
-  if (!conv || els.input?.disabled) return;
+  if (!conv || !items.length) return;
+  const currentReply = replyTo;
+  clearReply();
+  state.viewOnceComposer = false;
+  syncViewOnceUI();
+
+  for (let idx = 0; idx < items.length; idx++) {
+    const item = items[idx];
+    const msgContent = idx === 0 && caption ? caption.trim() : null;
+    const tempId = `temp_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
+    const att = {
+      type: item.kind === 'video' ? 'video' : 'image',
+      name: item.name || (item.kind === 'video' ? 'video.mp4' : 'photo.jpg'),
+      mime: item.mime || (item.kind === 'video' ? 'video/mp4' : 'image/jpeg'),
+      dataUrl: item.dataUrl || item.previewUrl,
+      remoteUrl: item.remoteUrl || null,
+      size: Number(item.size) || 0,
+      duration: null
+    };
+    const temp = {
+      id: tempId,
+      conversation_id: conv.id,
+      sender_id: state.me?.id,
+      content: msgContent,
+      media_type: att.type,
+      media_url: att.dataUrl,
+      media_data: att.dataUrl,
+      media_mime: att.mime,
+      media_name: att.name,
+      file_name: att.name,
+      file_size: att.size,
+      view_once: Boolean(viewOnce),
+      view_once_kind: att.type,
+      reply_to_id: idx === 0 ? (currentReply?.id || null) : null,
+      created_at: new Date(Date.now() + idx).toISOString(),
+      display_name: state.me?.displayName,
+      avatar_color: state.me?.avatarColor,
+      is_verified: state.me?.isVerified,
+      reactions: [],
+      _status: 'sending',
+      _content: msgContent,
+      _attachment: att,
+      _viewOnce: Boolean(viewOnce),
+      _reply: idx === 0 ? currentReply : null
+    };
+    state.messages[conv.id] = state.messages[conv.id] || [];
+    state.messages[conv.id].push(temp);
+    renderMessages(true);
+    deliverTemp(conv.id, temp).catch(() => {});
+  }
+}
+
+async function sendLocationMessage({ lat, lng, label = '', address = '', accuracy = null, caption = '' }) {
+  const conv = state.activeConv;
+  if (!conv) return;
+  const currentReply = replyTo;
+  clearReply();
+  state.viewOnceComposer = false;
+  syncViewOnceUI();
+
+  const loc = {
+    lat: Number(lat),
+    lng: Number(lng),
+    label: label ? label.trim().slice(0, 160) : null,
+    address: address ? address.trim().slice(0, 240) : null,
+    accuracy: Number.isFinite(Number(accuracy)) ? Math.round(Number(accuracy)) : null
+  };
+  const tempId = `temp_${Date.now()}_loc_${Math.random().toString(36).slice(2, 6)}`;
+  const temp = {
+    id: tempId,
+    conversation_id: conv.id,
+    sender_id: state.me?.id,
+    content: caption ? caption.trim() : null,
+    media_type: 'location',
+    location: loc,
+    reply_to_id: currentReply?.id || null,
+    created_at: new Date().toISOString(),
+    display_name: state.me?.displayName,
+    avatar_color: state.me?.avatarColor,
+    is_verified: state.me?.isVerified,
+    reactions: [],
+    _status: 'sending',
+    _content: caption ? caption.trim() : null,
+    _location: loc,
+    _reply: currentReply
+  };
+  state.messages[conv.id] = state.messages[conv.id] || [];
+  state.messages[conv.id].push(temp);
+  renderMessages(true);
+  await deliverTemp(conv.id, temp);
+}
+
+async function sendContactMessage(contact) {
+  const conv = state.activeConv;
+  if (!conv || !contact) return;
+  const currentReply = replyTo;
+  clearReply();
+  state.viewOnceComposer = false;
+  syncViewOnceUI();
+
+  const sharedContact = {
+    id: contact.id ? String(contact.id) : null,
+    displayName: contact.displayName || contact.display_name || 'DARK CHAT User',
+    novaId: contact.novaId || contact.nova_id || '',
+    avatarUrl: contact.avatarUrl || contact.avatar_url || null,
+    avatarColor: contact.avatarColor || contact.avatar_color || '#1a73e8',
+    isVerified: Boolean(contact.isVerified ?? contact.is_verified)
+  };
+  const tempId = `temp_${Date.now()}_cnt_${Math.random().toString(36).slice(2, 6)}`;
+  const temp = {
+    id: tempId,
+    conversation_id: conv.id,
+    sender_id: state.me?.id,
+    content: null,
+    media_type: 'contact',
+    shared_contact: sharedContact,
+    reply_to_id: currentReply?.id || null,
+    created_at: new Date().toISOString(),
+    display_name: state.me?.displayName,
+    avatar_color: state.me?.avatarColor,
+    is_verified: state.me?.isVerified,
+    reactions: [],
+    _status: 'sending',
+    _content: null,
+    _sharedContact: sharedContact,
+    _reply: currentReply
+  };
+  state.messages[conv.id] = state.messages[conv.id] || [];
+  state.messages[conv.id].push(temp);
+  renderMessages(true);
+  await deliverTemp(conv.id, temp);
+}
+
+function openFileAttachSubSheet() {
   const triggerPick = (accept) => {
     closeSheet();
     if (!els.attachInput) return;
+    els.attachInput.multiple = false;
     els.attachInput.accept = accept || '';
     els.attachInput.value = '';
     els.attachInput.click();
   };
 
   openSheet({
-    title: 'Attach File or Media',
+    title: 'Share File or Code',
     body: `<div class="sheet-body">
-      <button type="button" class="option" data-pick="media"><span class="option-icon">${icon('image')}</span><span class="option-copy"><b>Photos &amp; Videos</b><small>Share images and video clips</small></span></button>
       <button type="button" class="option" data-pick="docs"><span class="option-icon">${icon('file')}</span><span class="option-copy"><b>Documents</b><small>PDF, Word, Excel, PowerPoint, TXT, Markdown</small></span></button>
       <button type="button" class="option" data-pick="zip"><span class="option-icon">${icon('archive')}</span><span class="option-copy"><b>ZIP Archives</b><small>Compressed project bundles &amp; packages</small></span></button>
       <button type="button" class="option" data-pick="source"><span class="option-icon">${icon('code')}</span><span class="option-copy"><b>Source Code File</b><small>.js, .ts, .py, .html, .css, .php, .java, .cpp, .json, .sql</small></span></button>
       <button type="button" class="option" data-pick="snippet"><span class="option-icon">${icon('code')}</span><span class="option-copy"><b>Write Code Snippet</b><small>Send syntax-highlighted code inline</small></span></button>
-      <button type="button" class="option" data-pick="any"><span class="option-icon">${icon('paperclip')}</span><span class="option-copy"><b>Other Files</b><small>Any safe file up to 50MB</small></span></button>
+      <button type="button" class="option" data-pick="any"><span class="option-icon">${icon('paperclip')}</span><span class="option-copy"><b>Any File</b><small>Share any file up to 50MB</small></span></button>
     </div>`,
     onMount(sheet) {
-      sheet.querySelector('[data-pick="media"]')?.addEventListener('click', () => triggerPick('image/*,video/*'));
       sheet.querySelector('[data-pick="docs"]')?.addEventListener('click', () => triggerPick('.pdf,.doc,.docx,.txt,.rtf,.odt,.xls,.xlsx,.csv,.ppt,.pptx,.md'));
       sheet.querySelector('[data-pick="zip"]')?.addEventListener('click', () => triggerPick('.zip,application/zip,application/x-zip-compressed'));
       sheet.querySelector('[data-pick="source"]')?.addEventListener('click', () => triggerPick('.js,.ts,.jsx,.tsx,.mjs,.cjs,.py,.html,.css,.scss,.php,.java,.cpp,.c,.h,.cs,.go,.rs,.rb,.json,.sql,.sh,.yaml,.yml,.xml'));
       sheet.querySelector('[data-pick="snippet"]')?.addEventListener('click', () => { closeSheet(); openCodeSnippetComposer(); });
       sheet.querySelector('[data-pick="any"]')?.addEventListener('click', () => triggerPick('*/*'));
+    }
+  });
+}
+
+function openLocationPickerSheet() {
+  let currentCoords = null;
+  let watchDone = false;
+
+  openSheet({
+    title: 'Share Location',
+    body: `<div class="sheet-pad stack" style="gap:12px">
+      <div class="loc-picker-status" id="loc-picker-status">
+        <span class="loc-card-pin">${icon('map-pin')}</span>
+        <div class="loc-picker-status-text">
+          <b>Detecting current location...</b>
+          <small class="muted" id="loc-picker-sub">Allow location access when prompted, or enter coordinates below.</small>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" id="loc-retry-gps">${icon('refresh')}</button>
+      </div>
+      <div class="row" style="gap:8px">
+        <label class="field grow">
+          <span class="field-label">Latitude</span>
+          <input type="number" step="any" class="input" id="loc-lat" placeholder="e.g. 51.5074">
+        </label>
+        <label class="field grow">
+          <span class="field-label">Longitude</span>
+          <input type="number" step="any" class="input" id="loc-lng" placeholder="e.g. -0.1278">
+        </label>
+      </div>
+      <label class="field">
+        <span class="field-label">Place name (optional)</span>
+        <input type="text" class="input" id="loc-label" maxlength="120" placeholder="Current location, Office, Cafe...">
+      </label>
+      <label class="field">
+        <span class="field-label">Note or address (optional)</span>
+        <input type="text" class="input" id="loc-address" maxlength="200" placeholder="Street, landmark, or instructions">
+      </label>
+    </div>`,
+    footer: `<div class="sheet-pad row" style="gap:10px">
+      <button type="button" class="btn btn-ghost grow" id="loc-cancel">Cancel</button>
+      <button type="button" class="btn btn-primary grow" id="loc-send">${icon('map-pin')} Send Location</button>
+    </div>`,
+    onMount(sheet) {
+      const statusBox = sheet.querySelector('#loc-picker-status');
+      const latInput = sheet.querySelector('#loc-lat');
+      const lngInput = sheet.querySelector('#loc-lng');
+      const labelInput = sheet.querySelector('#loc-label');
+      const addressInput = sheet.querySelector('#loc-address');
+
+      const fetchGps = () => {
+        if (!navigator.geolocation) {
+          if (statusBox) {
+            statusBox.querySelector('b').textContent = 'GPS unavailable';
+            statusBox.querySelector('#loc-picker-sub').textContent = 'Enter coordinates manually to share a location.';
+          }
+          return;
+        }
+        if (statusBox) {
+          statusBox.querySelector('b').textContent = 'Getting accurate position...';
+          statusBox.querySelector('#loc-picker-sub').textContent = 'Hold on a moment.';
+        }
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            watchDone = true;
+            const lat = pos.coords.latitude;
+            const lng = pos.coords.longitude;
+            const acc = Math.round(pos.coords.accuracy || 0);
+            currentCoords = { lat, lng, accuracy: acc };
+            if (latInput) latInput.value = lat.toFixed(6);
+            if (lngInput) lngInput.value = lng.toFixed(6);
+            if (labelInput && !labelInput.value.trim()) labelInput.value = 'Current location';
+            if (statusBox) {
+              statusBox.querySelector('b').textContent = 'Location locked';
+              statusBox.querySelector('#loc-picker-sub').textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}${acc ? ` · ±${acc}m` : ''}`;
+            }
+          },
+          (err) => {
+            if (watchDone) return;
+            if (statusBox) {
+              statusBox.querySelector('b').textContent = 'Location permission needed';
+              statusBox.querySelector('#loc-picker-sub').textContent = err?.message || 'Enable GPS or enter coordinates below.';
+            }
+          },
+          { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+        );
+      };
+
+      fetchGps();
+      sheet.querySelector('#loc-retry-gps')?.addEventListener('click', fetchGps);
+      sheet.querySelector('#loc-cancel')?.addEventListener('click', closeSheet);
+      sheet.querySelector('#loc-send')?.addEventListener('click', async (e) => {
+        const lat = Number(latInput?.value);
+        const lng = Number(lngInput?.value);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+          toast('Wait for GPS lock or enter valid latitude & longitude');
+          return;
+        }
+        const btn = e.currentTarget;
+        setBusy(btn, true, 'Sending...');
+        closeSheet();
+        await sendLocationMessage({
+          lat,
+          lng,
+          accuracy: currentCoords?.accuracy || null,
+          label: labelInput?.value.trim() || 'Shared location',
+          address: addressInput?.value.trim() || ''
+        });
+      });
+    }
+  });
+}
+
+async function openContactPickerSheet() {
+  openSheet({
+    title: 'Share Contact',
+    body: `<div class="sheet-pad stack" style="gap:10px">
+      <label class="search" style="margin:0">
+        <svg class="icon"><use href="#i-search"></use></svg>
+        <input type="search" id="contact-pick-search" placeholder="Search name or DARK CHAT ID..." autocomplete="off">
+      </label>
+      <div class="stack" id="contact-pick-list" style="gap:4px;max-height:340px;overflow:auto">
+        <div class="muted" style="padding:16px;text-align:center">Loading contacts...</div>
+      </div>
+    </div>`,
+    onMount: async (sheet) => {
+      const listEl = sheet.querySelector('#contact-pick-list');
+      const searchEl = sheet.querySelector('#contact-pick-search');
+      const byId = new Map();
+      const myId = String(state.me?.id || '');
+
+      const addContact = (u) => {
+        if (!u) return;
+        const id = String(u.id || '');
+        if (!id || id === myId) return;
+        if (!byId.has(id)) {
+          byId.set(id, {
+            id,
+            displayName: u.displayName || u.display_name || 'DARK CHAT User',
+            novaId: u.novaId || u.nova_id || '',
+            avatarUrl: u.avatarUrl || u.avatar_url || null,
+            avatarColor: u.avatarColor || u.avatar_color || '#1a73e8',
+            isVerified: Boolean(u.isVerified ?? u.is_verified)
+          });
+        }
+      };
+
+      for (const f of state.friendsData?.friends || []) addContact(f);
+      for (const c of state.conversations || []) {
+        if (c?.type === 'dm' && c.other_user) addContact(c.other_user);
+      }
+
+      const [frRes, discRes] = await Promise.allSettled([
+        api.friends(),
+        api.discover('')
+      ]);
+      if (frRes.status === 'fulfilled') {
+        for (const f of frRes.value?.friends || []) addContact(f);
+      }
+      if (discRes.status === 'fulfilled') {
+        for (const u of discRes.value?.users || []) addContact(u);
+      }
+
+      const allContacts = Array.from(byId.values());
+      const renderContacts = (term = '') => {
+        if (!listEl) return;
+        const q = term.trim().toLowerCase();
+        const filtered = q
+          ? allContacts.filter((c) => c.displayName.toLowerCase().includes(q) || c.novaId.toLowerCase().includes(q))
+          : allContacts;
+        if (!filtered.length) {
+          listEl.innerHTML = emptyState({ iconName: 'users', title: 'No contacts found', subtitle: q ? 'Try another name or DARK CHAT ID.' : 'No contacts available yet.' });
+          return;
+        }
+        listEl.innerHTML = filtered.slice(0, 60).map((c) => `
+          <button type="button" class="option" data-share-contact="${escapeHtml(c.id)}">
+            <span>${avatar(c, { size: 'sm' })}</span>
+            <span class="option-copy">
+              <b>${escapeHtml(c.displayName)} ${verifyBadge(c.isVerified)}</b>
+              <small>${escapeHtml(c.novaId || 'DARK CHAT user')}</small>
+            </span>
+          </button>
+        `).join('');
+        listEl.querySelectorAll('[data-share-contact]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const chosen = byId.get(String(btn.dataset.shareContact));
+            closeSheet();
+            if (chosen) await sendContactMessage(chosen);
+          });
+        });
+      };
+
+      renderContacts('');
+      searchEl?.addEventListener('input', () => renderContacts(searchEl.value));
+      setTimeout(() => searchEl?.focus(), 60);
+    }
+  });
+}
+
+function openInAppCameraModal() {
+  const conv = state.activeConv;
+  if (!conv) return;
+  const viewer = $('#viewer');
+  if (!viewer) return;
+
+  let facingMode = 'environment';
+  let captureMode = 'photo'; // 'photo' | 'video'
+  let camStream = null;
+  let camRecorder = null;
+  let camChunks = [];
+  let camRecTimer = null;
+  let camRecStart = 0;
+  let isCamRecording = false;
+  let captured = null; // { kind, mime, dataUrl, name, size }
+  let viewOnce = Boolean(state.viewOnceComposer);
+
+  const stopCamera = () => {
+    clearInterval(camRecTimer);
+    camRecTimer = null;
+    isCamRecording = false;
+    if (camRecorder && camRecorder.state !== 'inactive') {
+      try { camRecorder.stop(); } catch {}
+    }
+    camRecorder = null;
+    if (camStream) {
+      camStream.getTracks().forEach((t) => { try { t.stop(); } catch {} });
+      camStream = null;
+    }
+  };
+
+  const closeModal = () => {
+    stopCamera();
+    viewer.hidden = true;
+    viewer.innerHTML = '';
+  };
+
+  const renderCameraHtml = () => {
+    viewer.hidden = false;
+    viewer.innerHTML = `
+      <div class="camera-modal">
+        <div class="camera-top">
+          <button type="button" class="camera-circle-btn" id="cam-close" aria-label="Close camera">${icon('x')}</button>
+          <div class="camera-rec-pill hidden" id="cam-rec-pill"><span class="camera-rec-dot"></span><span id="cam-rec-time">0:00</span></div>
+          <button type="button" class="camera-circle-btn" id="cam-flip" aria-label="Switch camera">${icon('camera-switch')}</button>
+        </div>
+        <div class="camera-stage" id="cam-stage">
+          <video id="cam-live" class="camera-live" autoplay playsinline muted></video>
+          <div class="camera-fallback hidden" id="cam-fallback">
+            <div style="font-size:16px;font-weight:700">Camera unavailable</div>
+            <div class="muted" style="font-size:13px;max-width:260px" id="cam-fallback-msg">Grant camera permission or capture directly from your device.</div>
+            <button type="button" class="btn btn-primary" id="cam-native-fallback">${icon('camera')} Open Device Camera</button>
+            <input type="file" id="cam-native-input" accept="image/*,video/*" capture="environment" class="hidden">
+          </div>
+          <div class="camera-preview hidden" id="cam-preview"></div>
+        </div>
+        <div class="camera-bottom" id="cam-controls-live">
+          <div class="camera-modes">
+            <button type="button" class="camera-mode-btn active" data-cam-mode="photo">Photo</button>
+            <button type="button" class="camera-mode-btn" data-cam-mode="video">Video</button>
+          </div>
+          <div class="camera-shutter-row">
+            <button type="button" class="camera-shutter" id="cam-shutter" aria-label="Capture"></button>
+          </div>
+        </div>
+        <div class="camera-send-bar hidden" id="cam-controls-preview">
+          <button type="button" class="camera-circle-btn ${viewOnce ? 'active' : ''}" id="cam-vo-btn" aria-label="View Once" title="View Once">${icon('view-once')}</button>
+          <input type="text" class="camera-caption-input" id="cam-caption" placeholder="Add a caption..." maxlength="1000" autocomplete="off">
+          <button type="button" class="btn btn-ghost btn-sm" id="cam-retake">Retake</button>
+          <button type="button" class="btn btn-primary btn-sm" id="cam-send">${icon('send')} Send</button>
+        </div>
+      </div>
+    `;
+  };
+
+  renderCameraHtml();
+
+  const liveVideo = viewer.querySelector('#cam-live');
+  const fallbackBox = viewer.querySelector('#cam-fallback');
+  const fallbackMsg = viewer.querySelector('#cam-fallback-msg');
+  const previewBox = viewer.querySelector('#cam-preview');
+  const liveControls = viewer.querySelector('#cam-controls-live');
+  const previewControls = viewer.querySelector('#cam-controls-preview');
+  const shutterBtn = viewer.querySelector('#cam-shutter');
+  const recPill = viewer.querySelector('#cam-rec-pill');
+  const recTimeEl = viewer.querySelector('#cam-rec-time');
+  const flipBtn = viewer.querySelector('#cam-flip');
+
+  const startStream = async () => {
+    stopCamera();
+    captured = null;
+    if (previewBox) { previewBox.classList.add('hidden'); previewBox.innerHTML = ''; }
+    if (liveVideo) liveVideo.classList.remove('hidden');
+    if (fallbackBox) fallbackBox.classList.add('hidden');
+    if (liveControls) liveControls.classList.remove('hidden');
+    if (previewControls) previewControls.classList.add('hidden');
+    if (recPill) recPill.classList.add('hidden');
+    if (flipBtn) flipBtn.classList.remove('hidden');
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      if (liveVideo) liveVideo.classList.add('hidden');
+      if (fallbackBox) fallbackBox.classList.remove('hidden');
+      if (liveControls) liveControls.classList.add('hidden');
+      return;
+    }
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: facingMode } },
+        audio: captureMode === 'video'
+      });
+      if (liveVideo) {
+        liveVideo.srcObject = camStream;
+        liveVideo.play().catch(() => {});
+      }
+    } catch (err) {
+      if (liveVideo) liveVideo.classList.add('hidden');
+      if (fallbackBox) fallbackBox.classList.remove('hidden');
+      if (fallbackMsg) fallbackMsg.textContent = err?.message || 'Camera access was blocked. Use device capture below.';
+      if (liveControls) liveControls.classList.add('hidden');
+    }
+  };
+
+  const showPreview = (item) => {
+    captured = item;
+    stopCamera();
+    if (liveVideo) liveVideo.classList.add('hidden');
+    if (fallbackBox) fallbackBox.classList.add('hidden');
+    if (liveControls) liveControls.classList.add('hidden');
+    if (recPill) recPill.classList.add('hidden');
+    if (flipBtn) flipBtn.classList.add('hidden');
+    if (previewControls) previewControls.classList.remove('hidden');
+    if (previewBox) {
+      previewBox.classList.remove('hidden');
+      previewBox.innerHTML = item.kind === 'video'
+        ? `<video src="${escapeHtml(item.dataUrl)}" controls autoplay playsinline loop style="max-width:100%;max-height:100%;border-radius:12px"></video>`
+        : `<img src="${escapeHtml(item.dataUrl)}" alt="Captured photo" style="max-width:100%;max-height:100%;object-fit:contain;border-radius:12px">`;
+    }
+  };
+
+  const capturePhoto = () => {
+    if (!liveVideo || !liveVideo.videoWidth) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = liveVideo.videoWidth;
+    canvas.height = liveVideo.videoHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    if (facingMode === 'user') {
+      ctx.translate(canvas.width, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(liveVideo, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+    const item = {
+      id: `cam_${Date.now()}`,
+      kind: 'image',
+      mime: 'image/jpeg',
+      name: `photo_${Date.now()}.jpg`,
+      size: Math.round((dataUrl.length * 3) / 4),
+      dataUrl,
+      createdAt: Date.now()
+    };
+    saveRecentMediaItems([item]);
+    showPreview(item);
+  };
+
+  const toggleVideoCapture = () => {
+    if (!camStream) return;
+    if (!isCamRecording) {
+      const mimes = ['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'];
+      const chosen = mimes.find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
+      camChunks = [];
+      try {
+        camRecorder = new MediaRecorder(camStream, chosen ? { mimeType: chosen } : {});
+      } catch {
+        try { camRecorder = new MediaRecorder(camStream); } catch {
+          toast('Video recording unavailable on this browser');
+          return;
+        }
+      }
+      camRecorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) camChunks.push(e.data);
+      };
+      camRecorder.onstop = async () => {
+        clearInterval(camRecTimer);
+        camRecTimer = null;
+        isCamRecording = false;
+        shutterBtn?.classList.remove('recording');
+        if (!camChunks.length) return;
+        const mime = camRecorder.mimeType || chosen || 'video/webm';
+        const blob = new Blob(camChunks, { type: mime });
+        const dataUrl = await fileToDataUrl(blob).catch(() => null);
+        if (!dataUrl) return;
+        const item = {
+          id: `cam_${Date.now()}`,
+          kind: 'video',
+          mime,
+          name: `video_${Date.now()}.${mime.includes('mp4') ? 'mp4' : 'webm'}`,
+          size: blob.size,
+          dataUrl,
+          createdAt: Date.now()
+        };
+        saveRecentMediaItems([item]);
+        showPreview(item);
+      };
+      camRecStart = Date.now();
+      isCamRecording = true;
+      shutterBtn?.classList.add('recording');
+      if (recPill) recPill.classList.remove('hidden');
+      if (recTimeEl) recTimeEl.textContent = '0:00';
+      camRecTimer = setInterval(() => {
+        if (recTimeEl) recTimeEl.textContent = formatDuration(Math.floor((Date.now() - camRecStart) / 1000));
+      }, 250);
+      camRecorder.start(200);
+    } else if (camRecorder && camRecorder.state !== 'inactive') {
+      camRecorder.stop();
+    }
+  };
+
+  viewer.querySelector('#cam-close')?.addEventListener('click', closeModal);
+  flipBtn?.addEventListener('click', () => {
+    facingMode = facingMode === 'environment' ? 'user' : 'environment';
+    startStream();
+  });
+  viewer.querySelectorAll('[data-cam-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.camMode || 'photo';
+      if (next === captureMode || isCamRecording) return;
+      captureMode = next;
+      viewer.querySelectorAll('[data-cam-mode]').forEach((b) => b.classList.toggle('active', b === btn));
+      shutterBtn?.classList.toggle('is-video', captureMode === 'video');
+      startStream();
+    });
+  });
+  shutterBtn?.addEventListener('click', () => {
+    if (captureMode === 'video') toggleVideoCapture();
+    else capturePhoto();
+  });
+  viewer.querySelector('#cam-vo-btn')?.addEventListener('click', (e) => {
+    viewOnce = !viewOnce;
+    e.currentTarget.classList.toggle('active', viewOnce);
+    toast(viewOnce ? 'View Once enabled' : 'View Once off');
+  });
+  viewer.querySelector('#cam-retake')?.addEventListener('click', startStream);
+  viewer.querySelector('#cam-send')?.addEventListener('click', async () => {
+    if (!captured) return;
+    const caption = viewer.querySelector('#cam-caption')?.value || '';
+    const itemToSend = captured;
+    closeModal();
+    await sendMediaBatch([itemToSend], { caption, viewOnce });
+  });
+  viewer.querySelector('#cam-native-fallback')?.addEventListener('click', () => {
+    viewer.querySelector('#cam-native-input')?.click();
+  });
+  viewer.querySelector('#cam-native-input')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const dataUrl = await fileToDataUrl(file).catch(() => null);
+    if (!dataUrl) { toast('Could not read captured media'); return; }
+    const kind = file.type.startsWith('video/') ? 'video' : 'image';
+    const item = {
+      id: `cam_${Date.now()}`,
+      kind,
+      mime: file.type || (kind === 'video' ? 'video/mp4' : 'image/jpeg'),
+      name: file.name || `capture.${kind === 'video' ? 'mp4' : 'jpg'}`,
+      size: file.size,
+      dataUrl,
+      createdAt: Date.now()
+    };
+    saveRecentMediaItems([item]);
+    showPreview(item);
+  });
+
+  startStream();
+}
+
+function openAttachmentMenuSheet() {
+  const conv = state.activeConv;
+  if (!conv || els.input?.disabled) return;
+
+  let mediaItems = [];
+  const selectedIds = [];
+  let batchViewOnce = Boolean(state.viewOnceComposer);
+
+  const toggleSelected = (id) => {
+    const idx = selectedIds.indexOf(id);
+    if (idx > -1) selectedIds.splice(idx, 1);
+    else if (selectedIds.length < 10) selectedIds.push(id);
+    else toast('Select up to 10 items at once');
+  };
+
+  openSheet({
+    title: '',
+    body: `
+      <div class="attach-sheet-wrap">
+        <div class="attach-actions-row">
+          <button type="button" class="attach-action-btn" data-attach-act="camera">
+            <span class="attach-action-circle">${icon('camera')}</span>
+            <span class="attach-action-label">Camera</span>
+          </button>
+          <button type="button" class="attach-action-btn" data-attach-act="gallery">
+            <span class="attach-action-circle">${icon('image')}</span>
+            <span class="attach-action-label">Gallery</span>
+          </button>
+          <button type="button" class="attach-action-btn" data-attach-act="location">
+            <span class="attach-action-circle">${icon('map-pin')}</span>
+            <span class="attach-action-label">Location</span>
+          </button>
+          <button type="button" class="attach-action-btn" data-attach-act="file">
+            <span class="attach-action-circle">${icon('file')}</span>
+            <span class="attach-action-label">File</span>
+          </button>
+          <button type="button" class="attach-action-btn" data-attach-act="contact">
+            <span class="attach-action-circle">${icon('user')}</span>
+            <span class="attach-action-label">Contact</span>
+          </button>
+        </div>
+        <div class="attach-media-section">
+          <div class="attach-media-grid" id="attach-media-grid">
+            <div class="attach-media-empty" style="grid-column:1/-1">Loading recent media...</div>
+          </div>
+        </div>
+        <input type="file" id="attach-gallery-input" class="hidden" accept="image/*,video/*" multiple>
+      </div>
+    `,
+    footer: `
+      <div class="attach-sheet-sendbar hidden" id="attach-sheet-sendbar">
+        <button type="button" class="composer-icon-btn ${batchViewOnce ? 'active' : ''}" id="attach-batch-vo" aria-label="View Once" title="View Once">${icon('view-once')}</button>
+        <input type="text" class="input grow" id="attach-batch-caption" placeholder="Add a caption..." maxlength="1000" autocomplete="off">
+        <button type="button" class="btn btn-primary btn-sm" id="attach-batch-send">Send</button>
+      </div>
+    `,
+    onMount: async (sheet) => {
+      const grid = sheet.querySelector('#attach-media-grid');
+      const galleryInput = sheet.querySelector('#attach-gallery-input');
+      const sendBar = sheet.querySelector('#attach-sheet-sendbar');
+      const sendBtn = sheet.querySelector('#attach-batch-send');
+      const voBtn = sheet.querySelector('#attach-batch-vo');
+      const capInput = sheet.querySelector('#attach-batch-caption');
+      const sheetFoot = sheet.querySelector('#sheet-foot');
+
+      const syncFooter = () => {
+        const count = selectedIds.length;
+        if (sendBar) sendBar.classList.toggle('hidden', count === 0);
+        if (sheetFoot) sheetFoot.style.display = count === 0 ? 'none' : '';
+        if (sendBtn) sendBtn.textContent = count > 1 ? `Send (${count})` : 'Send';
+      };
+      syncFooter();
+
+      const renderGrid = () => {
+        if (!grid) return;
+        const addTileHtml = `
+          <button type="button" class="attach-media-tile is-add-tile" id="attach-grid-browse" aria-label="Choose photos or videos from device">
+            ${icon('plus')}
+            <span>Browse</span>
+          </button>
+        `;
+        if (!mediaItems.length) {
+          grid.innerHTML = addTileHtml + `
+            <div class="attach-media-empty" style="grid-column:span 3">
+              <div>Tap <b>Gallery</b> or <b>Browse</b> to pick photos &amp; videos. Recent picks stay right here.</div>
+            </div>
+          `;
+        } else {
+          grid.innerHTML = mediaItems.map((it) => {
+            const selIdx = selectedIds.indexOf(it.id);
+            const selected = selIdx > -1;
+            const badgeText = selected ? String(selIdx + 1) : '';
+            const thumb = it.kind === 'video'
+              ? `<video src="${escapeHtml(it.previewUrl)}" muted playsinline preload="metadata"></video><span class="attach-media-vid-tag">${icon('play')}</span>`
+              : `<img src="${escapeHtml(it.previewUrl)}" alt="" loading="lazy">`;
+            return `
+              <button type="button" class="attach-media-tile${selected ? ' selected' : ''}" data-media-pick="${escapeHtml(it.id)}">
+                ${thumb}
+                <span class="attach-media-check${selected ? ' checked' : ''}">${escapeHtml(badgeText)}</span>
+              </button>
+            `;
+          }).join('') + addTileHtml;
+        }
+
+        grid.querySelector('#attach-grid-browse')?.addEventListener('click', () => {
+          if (galleryInput) {
+            galleryInput.value = '';
+            galleryInput.click();
+          }
+        });
+        grid.querySelectorAll('[data-media-pick]').forEach((tile) => {
+          tile.addEventListener('click', () => {
+            toggleSelected(tile.dataset.mediaPick);
+            renderGrid();
+            syncFooter();
+          });
+        });
+      };
+
+      mediaItems = await collectGalleryMediaItems();
+      renderGrid();
+
+      galleryInput?.addEventListener('change', async () => {
+        const files = Array.from(galleryInput.files || []);
+        if (!files.length) return;
+        const added = [];
+        for (const file of files.slice(0, 10)) {
+          if (file.size > 50 * 1024 * 1024) {
+            toast(`${file.name} exceeds 50MB limit`);
+            continue;
+          }
+          try {
+            const dataUrl = await fileToDataUrl(file);
+            const kind = file.type.startsWith('video/') ? 'video' : 'image';
+            const item = {
+              id: `dev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              kind,
+              mime: file.type || (kind === 'video' ? 'video/mp4' : 'image/jpeg'),
+              name: file.name,
+              size: file.size,
+              dataUrl,
+              remoteUrl: null,
+              previewUrl: dataUrl,
+              createdAt: Date.now()
+            };
+            added.push(item);
+          } catch { /* skip unreadable */ }
+        }
+        if (added.length) {
+          await saveRecentMediaItems(added);
+          mediaItems = [...added, ...mediaItems].slice(0, 36);
+          for (const a of added) {
+            if (!selectedIds.includes(a.id) && selectedIds.length < 10) selectedIds.push(a.id);
+          }
+          renderGrid();
+          syncFooter();
+        }
+      });
+
+      voBtn?.addEventListener('click', () => {
+        batchViewOnce = !batchViewOnce;
+        voBtn.classList.toggle('active', batchViewOnce);
+        toast(batchViewOnce ? 'View Once enabled' : 'View Once off');
+      });
+
+      sendBtn?.addEventListener('click', async () => {
+        const chosen = selectedIds.map((id) => mediaItems.find((it) => it.id === id)).filter(Boolean);
+        if (!chosen.length) return;
+        const caption = capInput?.value || '';
+        closeSheet();
+        await sendMediaBatch(chosen, { caption, viewOnce: batchViewOnce });
+      });
+
+      sheet.querySelector('[data-attach-act="camera"]')?.addEventListener('click', () => {
+        closeSheet();
+        openInAppCameraModal();
+      });
+      sheet.querySelector('[data-attach-act="gallery"]')?.addEventListener('click', () => {
+        if (galleryInput) {
+          galleryInput.value = '';
+          galleryInput.click();
+        }
+      });
+      sheet.querySelector('[data-attach-act="location"]')?.addEventListener('click', () => {
+        closeSheet();
+        openLocationPickerSheet();
+      });
+      sheet.querySelector('[data-attach-act="file"]')?.addEventListener('click', () => {
+        closeSheet();
+        openFileAttachSubSheet();
+      });
+      sheet.querySelector('[data-attach-act="contact"]')?.addEventListener('click', () => {
+        closeSheet();
+        openContactPickerSheet();
+      });
     }
   });
 }
@@ -1744,6 +2758,8 @@ async function deliverTemp(convId, temp) {
     media: mediaData,
     viewOnce: Boolean(temp._viewOnce),
     codeSnippet: temp._codeSnippet || null,
+    location: temp._location || null,
+    sharedContact: temp._sharedContact || null,
     fileName: temp._attachment?.name || null,
     fileSize: mediaData?.size || temp._attachment?.size || null,
     replyToId: temp._reply?.id || null,
@@ -1758,11 +2774,13 @@ async function deliverTemp(convId, temp) {
         media: mediaData,
         mediaUrl: mediaData?.url || null,
         mediaMime: mediaData?.mime || null,
-        mediaType: mediaData?.type || (temp._codeSnippet ? 'code' : null),
+        mediaType: mediaData?.type || (temp._codeSnippet ? 'code' : (temp._location ? 'location' : (temp._sharedContact ? 'contact' : null))),
         mediaDuration: mediaData?.duration || null,
         fileName: temp._attachment?.name || null,
         fileSize: mediaData?.size || temp._attachment?.size || null,
         codeSnippet: temp._codeSnippet || null,
+        location: temp._location || null,
+        sharedContact: temp._sharedContact || null,
         viewOnce: Boolean(temp._viewOnce),
         waveform: mediaData?.waveform || null,
         replyToId: temp._reply?.id || null
@@ -1857,6 +2875,8 @@ async function retryMessage(messageId) {
   list.push(msg);
   msg._content = msg.content;
   msg._codeSnippet = msg.code_snippet || null;
+  msg._location = msg.location || null;
+  msg._sharedContact = msg.shared_contact || null;
   msg._viewOnce = Boolean(msg.view_once);
   msg._attachment = msg.media_data ? { type: msg.media_type, dataUrl: msg.media_data, mime: msg.media_mime, name: msg.media_name || msg.file_name, size: msg.file_size, duration: msg.media_duration, waveform: msg.waveform } : null;
   msg._reply = null;
@@ -2075,8 +3095,40 @@ function onMessagesClick(event) {
     return;
   }
 
-  // Ignore clicks on code action buttons or links (let codeHighlight / browser handle them)
-  if (event.target.closest('[data-code-copy], [data-code-download], [data-code-expand], a.msg-link')) {
+  // Shared contact DM button
+  const contactDmBtn = event.target.closest('[data-contact-dm]');
+  if (contactDmBtn) {
+    event.stopPropagation();
+    const novaId = contactDmBtn.getAttribute('data-contact-dm') || '';
+    const uid = contactDmBtn.getAttribute('data-contact-uid') || '';
+    const displayName = contactDmBtn.getAttribute('data-contact-name') || 'User';
+    if (uid && String(uid) === String(state.me?.id)) {
+      emit('tab:show', 'profile');
+      return;
+    }
+    if (novaId) {
+      setBusy(contactDmBtn, true, 'Opening...');
+      api.createDm(novaId).then(async (dmRes) => {
+        const convRes = await api.conversations();
+        state.conversations = convRes.conversations || [];
+        emit('conversations:changed');
+        const targetConv = state.conversations.find((c) => c.id === dmRes.conversationId);
+        if (targetConv) emit('chat:open', targetConv);
+      }).catch((err) => {
+        if (err instanceof ApiError && err.data?.requiresMessageRequest) {
+          emit('message-request:compose', { targetUser: err.data.targetUser || { id: uid, novaId, displayName } });
+        } else {
+          toast(err.message || 'Could not open chat');
+        }
+      }).finally(() => setBusy(contactDmBtn, false));
+    } else if (uid) {
+      openMemberProfileInContactInfo(uid);
+    }
+    return;
+  }
+
+  // Ignore clicks on code action buttons, maps links, or message links
+  if (event.target.closest('[data-code-copy], [data-code-download], [data-code-expand], [data-loc-link], a.msg-link')) {
     return;
   }
 
@@ -2314,7 +3366,7 @@ function startReply(msg) {
   els.replyName.textContent = who;
   els.replyText.textContent = msg.view_once
     ? '👁️ View once message'
-    : (msg.content || (msg.code_snippet ? `💻 ${msg.code_snippet.filename || 'Code'}` : (msg.file_name || (msg.media_type ? 'Attachment' : ''))));
+    : (msg.content || (msg.code_snippet ? `💻 ${msg.code_snippet.filename || 'Code'}` : (msg.location ? `📍 ${msg.location.label || 'Location'}` : (msg.shared_contact ? `👤 ${msg.shared_contact.displayName || 'Contact'}` : (msg.file_name || (msg.media_type ? 'Attachment' : ''))))));
   els.replyPreview.classList.remove('hidden');
   els.input.focus();
 }
@@ -2529,7 +3581,12 @@ async function runChatSearch() {
       title: `Search: ${escapeHtml(filterTitle)}`,
       body: messages.length
         ? `<div class="sheet-body">${messages.map((m) => {
-            const preview = m.content || m.file_name || m.code_snippet?.filename || (m.media_type ? `[${m.media_type}]` : 'Message');
+            const preview = m.content
+              || (m.location ? `📍 ${m.location.label || m.location.address || `${m.location.lat}, ${m.location.lng}`}` : '')
+              || (m.shared_contact ? `👤 ${m.shared_contact.displayName || m.shared_contact.novaId || 'Contact'}` : '')
+              || m.file_name
+              || m.code_snippet?.filename
+              || (m.media_type ? `[${m.media_type}]` : 'Message');
             return `<button class="option" data-goto="${escapeHtml(m.id)}">
               <span class="option-copy"><b>${escapeHtml(m.display_name || 'User')} ${verifyBadge(m.is_verified)}</b><small class="truncate">${escapeHtml(preview)}</small></span>
               <span class="muted" style="font-size:12px">${escapeHtml(formatTime(m.created_at))}</span>

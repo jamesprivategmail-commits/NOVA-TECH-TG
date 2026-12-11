@@ -208,18 +208,27 @@ module.exports = {
 
   getUserByNovaId(novaId) {
     if (!novaId) return null;
-    const clean = String(novaId).trim().toUpperCase();
+    const clean = String(novaId).replace(/[\u200B-\u200D\uFEFF]/g, '').trim().toUpperCase();
     const normalized = clean.replace(/[\s()-]/g, '');
     const strippedPlus = normalized.replace(/^\+/, '');
+    const digitsOnly = normalized.replace(/\D/g, '').replace(/^0+/, '');
     for (const u of Object.values(store.users)) {
       if (u && u.nova_id) {
         const uClean = String(u.nova_id).trim().toUpperCase();
         const uNorm = uClean.replace(/[\s()-]/g, '');
         const uStripped = uNorm.replace(/^\+/, '');
-        if (uClean === clean || uNorm === normalized || (strippedPlus.length >= 7 && uStripped === strippedPlus)) {
+        if (uClean === clean || uNorm === normalized || (strippedPlus.length >= 6 && uStripped === strippedPlus)) {
           return u;
         }
       }
+    }
+    if (digitsOnly.length >= 8) {
+      const suffixMatches = Object.values(store.users).filter((u) => {
+        if (!u || !u.nova_id) return false;
+        const uDigits = String(u.nova_id).replace(/\D/g, '');
+        return uDigits === digitsOnly || uDigits.endsWith(digitsOnly);
+      });
+      if (suffixMatches.length === 1) return suffixMatches[0];
     }
     return null;
   },
@@ -234,6 +243,52 @@ module.exports = {
       }
     }
     return null;
+  },
+
+  findLoginCandidates(identifier) {
+    const raw = String(identifier || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+    if (!raw) return [];
+    const seen = new Set();
+    const results = [];
+    const pushUser = (u) => {
+      if (!u || !u.id || u.is_system) return;
+      const key = String(u.id);
+      if (seen.has(key)) return;
+      seen.add(key);
+      results.push(u);
+    };
+
+    if (raw.includes('@')) {
+      const byEmail = this.getUserByEmail(raw);
+      if (byEmail) pushUser(byEmail);
+    }
+
+    const byNova = this.getUserByNovaId(raw);
+    if (byNova) pushUser(byNova);
+
+    const digitsOnly = raw.replace(/\D/g, '').replace(/^0+/, '');
+    const lowerRaw = raw.toLowerCase();
+    const cleanUpper = raw.toUpperCase();
+
+    for (const u of Object.values(store.users)) {
+      if (!u || !u.id || u.is_system) continue;
+      if (u.nova_id && String(u.nova_id).trim().toUpperCase() === cleanUpper) {
+        pushUser(u);
+      }
+      if (digitsOnly.length >= 7 && u.nova_id) {
+        const uDigits = String(u.nova_id).replace(/\D/g, '');
+        if (uDigits === digitsOnly || uDigits.endsWith(digitsOnly)) {
+          pushUser(u);
+        }
+      }
+      if (u.email && String(u.email).trim().toLowerCase() === lowerRaw) {
+        pushUser(u);
+      }
+      if (u.display_name && String(u.display_name).trim().toLowerCase() === lowerRaw) {
+        pushUser(u);
+      }
+    }
+    return results;
   },
 
   setUser(user) {

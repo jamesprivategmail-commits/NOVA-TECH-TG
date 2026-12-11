@@ -454,9 +454,10 @@ function wireEvents() {
   on('wallpaper:changed', () => applyActiveWallpaper());
   on('auth:signed-in', () => onSignedIn());
   on('auth:logout', () => { disconnectSocket(); logout(); });
-  on('auth:expired', ({ message } = {}) => {
+  on('auth:expired', () => {
     disconnectSocket();
-    forceLogout(message || 'Your session expired. Please log in again.');
+    closeConversation();
+    forceLogout();
   });
   on('me:updated', (user) => {
     if (user && user.id) {
@@ -642,7 +643,8 @@ async function boot() {
           if (state.sessionEpoch !== bootEpoch) return;
           if (!check?.authenticated || !check?.user) {
             disconnectSocket();
-            forceLogout('Your session expired. Please log in again.');
+            closeConversation();
+            forceLogout();
             return;
           }
           if (check.token) {
@@ -665,9 +667,9 @@ async function boot() {
   }
 }
 
-if ('serviceWorker' in navigator) {
+if ('serviceWorker' in navigator && !window.Capacitor?.isNativePlatform?.()) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js?v=23', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/sw.js?v=24', { updateViaCache: 'none' })
       .then((reg) => reg.update().catch(() => {}))
       .catch(() => { /* SW optional */ });
   });

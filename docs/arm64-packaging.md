@@ -15,6 +15,7 @@ npm run build:arm64
 ```
 
 Gradle is configured to prefer **arm64-v8a** only (smaller APK, modern phones).
+The web bundle defaults Capacitor APK API & Socket traffic to `<meta name="apk-api-base">` in `public/index.html`, and includes an in-app **Change Server URL** button on the native login screen to switch servers at runtime.
 
 ## Server on ARM64 — no Android SDK
 

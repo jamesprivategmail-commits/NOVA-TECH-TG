@@ -20,7 +20,7 @@ const {
 } = require('../db/firebase');
 const { roleFor, hasPermission } = require('../db/conversationPermissions');
 
-const { JWT_SECRET } = require('../config/secrets');
+const { verifyJwtToken } = require('../config/secrets');
 
 let reminderIntervalStarted = false;
 
@@ -45,7 +45,7 @@ function initSockets(io) {
     const token = socket.handshake.auth?.token;
     if (!token) return next(new Error('No token provided'));
     try {
-      const payload = jwt.verify(token, JWT_SECRET);
+      const payload = verifyJwtToken(token);
       const user = await getUserById(payload.id);
       if (!user) return next(new Error('Account not found'));
       if (user.is_banned) return next(new Error('Account banned'));
@@ -325,13 +325,15 @@ function initSockets(io) {
     });
 
     // content: text message. media: { type, data|url, mime, duration, name, size } optional
-    socket.on('message:send', async ({ conversationId, content, media, viewOnce = false, codeSnippet = null, fileName = null, fileSize = null, replyToId, statusReply, clientMessageId }, ack) => {
+    socket.on('message:send', async ({ conversationId, content, media, viewOnce = false, codeSnippet = null, location = null, sharedContact = null, fileName = null, fileSize = null, replyToId, statusReply, clientMessageId }, ack) => {
       try {
         const startedAt = process.hrtime.bigint();
         const hasText = content && content.trim();
         const hasMedia = media && (media.data || media.url) && media.type;
         const hasCode = codeSnippet && typeof codeSnippet === 'object' && codeSnippet.code;
-        if (!hasText && !hasMedia && !hasCode) return ack?.({ error: 'Empty message' });
+        const hasLocation = location && typeof location === 'object' && Number.isFinite(Number(location.lat)) && Number.isFinite(Number(location.lng));
+        const hasContact = sharedContact && typeof sharedContact === 'object' && (sharedContact.novaId || sharedContact.displayName || sharedContact.id);
+        if (!hasText && !hasMedia && !hasCode && !hasLocation && !hasContact) return ack?.({ error: 'Empty message' });
 
         const conv = await getConversationById(conversationId);
         if (!conv) return ack?.({ error: 'Conversation not found' });
@@ -393,7 +395,7 @@ function initSockets(io) {
           id: permanentId,
           senderId: userId,
           content: hasText ? content.trim().slice(0, 4000) : null,
-          mediaType: hasMedia ? media.type : (hasCode ? 'code' : null),
+          mediaType: hasMedia ? media.type : (hasCode ? 'code' : (hasLocation ? 'location' : (hasContact ? 'contact' : null))),
           mediaUrl: mediaUrl,
           mediaData: mediaUrl,
           mediaMime: mediaMime,
@@ -401,6 +403,8 @@ function initSockets(io) {
           fileName: resolvedFileName ? String(resolvedFileName).slice(0, 150) : null,
           fileSize: resolvedFileSize ? Number(resolvedFileSize) : null,
           codeSnippet: hasCode ? codeSnippet : null,
+          location: hasLocation ? location : null,
+          sharedContact: hasContact ? sharedContact : null,
           viewOnce: isViewOnce,
           waveform: media?.waveform || null,
           replyToId: replyToId || null,

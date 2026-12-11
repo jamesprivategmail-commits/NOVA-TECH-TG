@@ -29,20 +29,9 @@ export function connectSocket() {
         throw new Error('Unable to load realtime client');
       }
     }
-    // When UI is hosted on WebView assets or web, connect to the configured API origin
     let serverUrl = undefined;
     try {
-      const isNativeShell = typeof location !== 'undefined' && (location.hostname.includes('appassets.androidplatform.net') || location.protocol === 'file:');
-      const meta = document.querySelector('meta[name="api-base"]');
-      const base = (typeof window !== 'undefined' && window.__API_BASE__)
-        || (isNativeShell ? localStorage.getItem('apiBase') : '')
-        || (meta && meta.content)
-        || '';
-      if (base && /^https?:\/\//.test(base) && !base.includes('ais-dev-si4qe2vjzzkc5btvtulch6')) {
-        serverUrl = base.replace(/\/api\/?$/, '');
-      } else {
-        serverUrl = apiOrigin() || undefined;
-      }
+      serverUrl = apiOrigin() || undefined;
     } catch { /* ignore */ }
     socket = io(serverUrl, { auth: { token: state.token }, transports: ['websocket', 'polling'] });
 
@@ -52,12 +41,13 @@ export function connectSocket() {
       state.socketReady = false;
       const errMsg = err?.message || '';
       emit('socket:state', { connected: false, error: errMsg });
-      if (errMsg === 'Invalid token' || errMsg === 'Account not found') {
+      if (errMsg === 'Invalid token' || errMsg === 'Account not found' || errMsg === 'No token provided') {
         const epochAtErr = state.sessionEpoch;
         api.session({ retries: 0, timeout: 5000 }).then((res) => {
           if (state.sessionEpoch !== epochAtErr) return;
           if (!res?.authenticated) {
-            emit('auth:expired', { message: 'Your session expired. Please log in again.' });
+            const outsideGrace = !state.lastLoginAt || (Date.now() - state.lastLoginAt > 8000);
+            if (outsideGrace) emit('auth:expired', {});
           } else if (res.token) {
             saveToken(res.token);
             updateSocketToken(res.token);
@@ -130,12 +120,12 @@ export function joinConversation(conversationId) {
   if (socket) socket.emit('conversation:join', { conversationId });
 }
 
-export function sendMessage({ conversationId, content, media, viewOnce = false, codeSnippet = null, fileName = null, fileSize = null, replyToId, statusReply, clientMessageId }) {
+export function sendMessage({ conversationId, content, media, viewOnce = false, codeSnippet = null, location = null, sharedContact = null, fileName = null, fileSize = null, replyToId, statusReply, clientMessageId }) {
   return new Promise((resolve) => {
     if (!socket || !socket.connected) return resolve({ error: 'Socket not connected' });
     let settled = false;
     const timer = setTimeout(() => { if (!settled) { settled = true; resolve({ error: 'Send timed out' }); } }, 4500);
-    socket.emit('message:send', { conversationId, content, media, viewOnce, codeSnippet, fileName, fileSize, replyToId, statusReply, clientMessageId }, (ack) => {
+    socket.emit('message:send', { conversationId, content, media, viewOnce, codeSnippet, location, sharedContact, fileName, fileSize, replyToId, statusReply, clientMessageId }, (ack) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);

@@ -610,13 +610,15 @@ router.post('/:id/messages', async (req, res) => {
     const media = req.body?.media || null;
     const viewOnce = Boolean(req.body?.viewOnce);
     const codeSnippet = req.body?.codeSnippet || null;
+    const location = req.body?.location || null;
+    const sharedContact = req.body?.sharedContact || null;
     let mediaUrl = req.body?.mediaUrl || media?.url || null;
     let mediaMime = req.body?.mediaMime || media?.mime || null;
     let mediaType = req.body?.mediaType || media?.type || null;
     let fileName = req.body?.fileName || media?.name || null;
     let fileSize = req.body?.fileSize || media?.size || null;
 
-    if (!content && !media && !mediaUrl && !codeSnippet) {
+    if (!content && !media && !mediaUrl && !codeSnippet && !location && !sharedContact) {
       return res.status(400).json({ error: 'Message text, code snippet, or attachment is required' });
     }
 
@@ -644,7 +646,7 @@ router.post('/:id/messages', async (req, res) => {
       id: permanentId,
       senderId: req.user.id,
       content: content ? content.slice(0, 4000) : null,
-      mediaType: mediaType || (media ? media.type : (codeSnippet ? 'code' : null)),
+      mediaType: mediaType || (media ? media.type : (codeSnippet ? 'code' : (location ? 'location' : (sharedContact ? 'contact' : null)))),
       mediaUrl: mediaUrl || null,
       mediaData: mediaUrl || null,
       mediaMime: mediaMime || (media ? media.mime : null),
@@ -652,6 +654,8 @@ router.post('/:id/messages', async (req, res) => {
       fileName: fileName ? String(fileName).slice(0, 150) : null,
       fileSize: fileSize ? Number(fileSize) : null,
       codeSnippet,
+      location,
+      sharedContact,
       viewOnce,
       waveform: media?.waveform || req.body?.waveform || null,
       replyToId: req.body?.replyToId || null,

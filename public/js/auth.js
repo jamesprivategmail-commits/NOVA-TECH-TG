@@ -1,7 +1,7 @@
 // auth.js - signup / login / session screens
-import { api, ApiError } from './api.js';
+import { api, ApiError, isNativeShell, apiOrigin, setApiBaseOverride } from './api.js';
 import { state, saveToken, saveCachedMe, clearSession, emit } from './state.js';
-import { $, toast, setBusy, icon } from './ui.js';
+import { $, toast, setBusy, icon, promptSheet } from './ui.js';
 import { openSupportHub } from './support.js';
 
 let els = {};
@@ -34,6 +34,9 @@ export function initAuth() {
   els.signupForm.addEventListener('submit', onSignup);
   els.loginForm.addEventListener('submit', onLogin);
   els.login2faBack?.addEventListener('click', reset2faStep);
+  [els.loginNovaId, els.loginPassword, els.login2faPin, els.signupName, els.signupPassword].forEach((input) => {
+    input?.addEventListener('input', () => showError(''));
+  });
   els.copyBtn.addEventListener('click', copyId);
   els.revealContinue.addEventListener('click', () => {
     els.reveal.classList.add('hidden');
@@ -56,6 +59,22 @@ export function initAuth() {
       prefillAccountId: els.loginNovaId?.value.trim() || ''
     });
   });
+  const serverBtn = $('#auth-server-btn');
+  if (serverBtn && isNativeShell()) {
+    serverBtn.classList.remove('hidden');
+    serverBtn.addEventListener('click', async () => {
+      const next = await promptSheet({
+        title: 'Server URL',
+        label: 'Backend host (https://...)',
+        placeholder: 'https://your-darkchat-host',
+        value: apiOrigin() || '',
+        confirmText: 'Save'
+      });
+      if (next === null) return;
+      setApiBaseOverride(next);
+      toast(`Server updated: ${apiOrigin() || 'default'}`, 'success');
+    });
+  }
 }
 
 function reset2faStep() {
@@ -185,10 +204,10 @@ export function hideAuth() {
   $('#app')?.classList.remove('hidden');
 }
 
-export function forceLogout(message) {
+export function forceLogout() {
   clearSession();
   showAuth('login');
-  if (message) showError(message);
+  showError('');
 }
 
 // exposed for the settings screen

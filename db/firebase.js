@@ -548,6 +548,19 @@ async function getUserByEmail(email) {
   return null;
 }
 
+async function findLoginCandidates(identifier) {
+  await ensureInit();
+  const list = cacheStore.findLoginCandidates(identifier);
+  if (list.length) return list;
+
+  const raw = String(identifier || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  if (!raw) return [];
+  const byEmail = raw.includes('@') ? await getUserByEmail(raw) : null;
+  if (byEmail) return [byEmail];
+  const byNova = await getUserByNovaId(raw);
+  return byNova ? [byNova] : [];
+}
+
 async function updateUser(id, updates) {
   const mapped = {};
   for (const [k, v] of Object.entries(updates)) {
@@ -1088,6 +1101,8 @@ function sanitizeMessageForViewer(msg, viewerUserId) {
   copy.media_url = null;
   copy.media_data = null;
   copy.code_snippet = null;
+  copy.location = null;
+  copy.shared_contact = null;
   return copy;
 }
 
@@ -1106,12 +1121,38 @@ async function createMessage(convId, msgData) {
       }
     : null;
 
+  const rawLocation = msgData.location || null;
+  const normalizedLocation = rawLocation && typeof rawLocation === 'object' && Number.isFinite(Number(rawLocation.lat)) && Number.isFinite(Number(rawLocation.lng))
+    ? {
+        lat: Number(rawLocation.lat),
+        lng: Number(rawLocation.lng),
+        label: rawLocation.label ? String(rawLocation.label).slice(0, 160) : null,
+        address: rawLocation.address ? String(rawLocation.address).slice(0, 240) : null,
+        accuracy: Number.isFinite(Number(rawLocation.accuracy)) ? Math.round(Number(rawLocation.accuracy)) : null
+      }
+    : null;
+
+  const rawContact = msgData.sharedContact || msgData.shared_contact || null;
+  const normalizedContact = rawContact && typeof rawContact === 'object' && (rawContact.novaId || rawContact.displayName || rawContact.id)
+    ? {
+        id: rawContact.id ? String(rawContact.id) : null,
+        displayName: String(rawContact.displayName || rawContact.display_name || 'DARK CHAT User').slice(0, 80),
+        novaId: String(rawContact.novaId || rawContact.nova_id || '').slice(0, 60),
+        avatarUrl: rawContact.avatarUrl || rawContact.avatar_url || null,
+        avatarColor: rawContact.avatarColor || rawContact.avatar_color || '#1a73e8',
+        isVerified: Boolean(rawContact.isVerified ?? rawContact.is_verified)
+      }
+    : null;
+
+  const derivedMediaType = msgData.mediaType || msgData.media_type
+    || (normalizedCode ? 'code' : (normalizedLocation ? 'location' : (normalizedContact ? 'contact' : null)));
+
   const message = {
     id,
     conversation_id: String(convId),
     sender_id: String(msgData.senderId || msgData.sender_id),
     content: msgData.content || null,
-    media_type: msgData.mediaType || msgData.media_type || (normalizedCode ? 'code' : null),
+    media_type: derivedMediaType,
     media_url: msgData.mediaUrl || msgData.media_url || null,
     media_data: msgData.mediaData || msgData.media_data || null,
     media_mime: msgData.mediaMime || msgData.media_mime || null,
@@ -1119,6 +1160,8 @@ async function createMessage(convId, msgData) {
     file_name: msgData.fileName || msgData.file_name || null,
     file_size: msgData.fileSize || msgData.file_size || null,
     code_snippet: normalizedCode,
+    location: normalizedLocation,
+    shared_contact: normalizedContact,
     waveform: Array.isArray(msgData.waveform) ? msgData.waveform.slice(0, 40) : null,
     reply_to_id: msgData.replyToId || msgData.reply_to_id || null,
     status_reply: msgData.statusReply || msgData.status_reply || null,
@@ -1157,6 +1200,8 @@ async function createMessage(convId, msgData) {
     else if (message.media_type === 'image') preview = '📷 Photo';
     else if (message.media_type === 'voice' || message.media_type === 'audio') preview = 'Voice note';
     else if (message.media_type === 'video') preview = '🎥 Video';
+    else if (message.media_type === 'location') preview = `📍 ${normalizedLocation?.label || 'Shared location'}`;
+    else if (message.media_type === 'contact') preview = `👤 Contact: ${normalizedContact?.displayName || 'Contact'}`;
     else if (message.media_type === 'code') preview = `💻 ${normalizedCode?.language || 'Code'} snippet`;
     else if (message.media_type === 'zip' || message.media_type === 'file') preview = `📎 ${message.file_name || 'File'}`;
     else preview = 'Attachment';
@@ -3952,6 +3997,7 @@ module.exports = {
   getUsersByIds,
   getUserByNovaId,
   getUserByEmail,
+  findLoginCandidates,
   updateUser,
   getAllUsers,
   getUserCount,

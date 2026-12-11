@@ -62,6 +62,10 @@ const OperationType = {
   WRITE: 'write',
 };
 
+function canUseFirestore() {
+  return Boolean(firestoreDb && firebaseAuth?.currentUser);
+}
+
 function handleFirestoreError(error, operationType, path = null) {
   const msg = error instanceof Error ? error.message : String(error);
   const isQuota = msg.includes('Quota exceeded') || error?.code === 'resource-exhausted';
@@ -69,7 +73,19 @@ function handleFirestoreError(error, operationType, path = null) {
     console.warn(`[Firestore Quota Notice] ${operationType} on ${path || 'unknown'} - using resilient local store.`);
     return;
   }
-  console.warn(`Firestore Error [${operationType}]:`, msg);
+  const errInfo = {
+    error: msg,
+    operationType,
+    path,
+    authInfo: {
+      userId: firebaseAuth?.currentUser?.uid || null,
+      email: firebaseAuth?.currentUser?.email || null,
+      emailVerified: firebaseAuth?.currentUser?.emailVerified ?? null,
+      isAnonymous: firebaseAuth?.currentUser?.isAnonymous ?? null,
+      tenantId: firebaseAuth?.currentUser?.tenantId || null
+    }
+  };
+  console.warn(`Firestore Error [${operationType}]:`, JSON.stringify(errInfo));
 }
 
 async function ensureInit() {
@@ -111,11 +127,12 @@ async function ensureInit() {
       const dbId = config.firestoreDatabaseId || undefined;
       firestoreDb = getFirestore(firebaseApp, dbId);
       isInitialized = true;
-      console.log('✅ Firebase initialized successfully for DARK CHAT (database:', dbId, ')');
 
-      // Attempt initial background sync from Firestore into cache only when authenticated
       if (firebaseAuth?.currentUser) {
+        console.log('✅ Firebase initialized successfully for DARK CHAT (database:', dbId, ')');
         void syncRecentFromFirestore();
+      } else {
+        console.log('ℹ️ DARK CHAT using local resilient store (database:', dbId, '- Firebase service auth not active).');
       }
     } catch (err) {
       console.warn('Firebase init fallback to local resilient store:', err.message);
@@ -128,7 +145,7 @@ async function ensureInit() {
 }
 
 async function syncRecentFromFirestore() {
-  if (!firestoreDb || !firebaseAuth?.currentUser) return;
+  if (!canUseFirestore()) return;
   try {
     const snap = await getDocs(query(collection(firestoreDb, 'users'), limit(300)));
     for (const d of snap.docs) {
@@ -301,7 +318,7 @@ async function uploadToStorage({ data, mimeType = 'image/jpeg', filename = 'uplo
   cacheStore.setStorageFile(fileId, metadata);
 
   // Attempt cloud sync if accessible
-  if (firestoreDb && byteLength <= 700 * 1024) {
+  if (canUseFirestore() && byteLength <= 700 * 1024) {
     setDoc(doc(firestoreDb, 'storage_files', fileId), metadata).catch(err => {
       handleFirestoreError(err, OperationType.WRITE, `storage_files/${fileId}`);
     });
@@ -321,7 +338,7 @@ async function getStorageFile(fileId) {
   }
 
   await ensureInit();
-  if (!firestoreDb) return null;
+  if (!canUseFirestore()) return null;
 
   try {
     const snap = await getDoc(doc(firestoreDb, 'storage_files', fileId));
@@ -341,7 +358,7 @@ async function getStorageFile(fileId) {
 async function deleteStorageFile(fileId) {
   cacheStore.deleteStorageFile(fileId);
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     deleteDoc(doc(firestoreDb, 'storage_files', fileId)).catch(err => {
       handleFirestoreError(err, OperationType.DELETE, `storage_files/${fileId}`);
     });
@@ -361,7 +378,7 @@ async function markStorageFileViewOnce(fileId, convId) {
     cacheStore.setStorageFile(fileId, updated);
   }
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     updateDoc(doc(firestoreDb, 'storage_files', fileId), {
       visibility: 'view_once',
       viewOnce: true,
@@ -406,7 +423,7 @@ async function createUser(userData) {
 
   // 2. Attempt Firestore sync
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     setDoc(doc(firestoreDb, 'users', id), user).catch(err => {
       handleFirestoreError(err, OperationType.WRITE, `users/${id}`);
     });
@@ -425,7 +442,7 @@ async function getUserById(id) {
   if (negativeUserCache.has(strId)) return null;
 
   await ensureInit();
-  if (!firestoreDb) return null;
+  if (!canUseFirestore()) return null;
   try {
     const snap = await getDoc(doc(firestoreDb, 'users', strId));
     if (snap.exists()) {
@@ -472,7 +489,7 @@ async function getUserByNovaId(novaId) {
   if (cached) return cached;
 
   await ensureInit();
-  if (!firestoreDb) return null;
+  if (!canUseFirestore()) return null;
   const clean = String(novaId).replace(/[\u200B-\u200D\uFEFF]/g, '').trim().toUpperCase();
   const compact = clean.replace(/[\s()-]/g, '');
   const candidates = Array.from(new Set([
@@ -507,7 +524,7 @@ async function getUserByEmail(email) {
   if (cached) return cached;
 
   await ensureInit();
-  if (!firestoreDb) return null;
+  if (!canUseFirestore()) return null;
   const clean = String(email).trim();
   const candidates = Array.from(new Set([clean, clean.toLowerCase()]));
   for (const val of candidates) {
@@ -548,7 +565,7 @@ async function updateUser(id, updates) {
   }
 
   await ensureInit();
-  if (firestoreDb && updated) {
+  if (canUseFirestore() && updated) {
     setDoc(doc(firestoreDb, 'users', String(id)), updated, { merge: true }).catch(err => {
       handleFirestoreError(err, OperationType.WRITE, `users/${id}`);
     });
@@ -752,7 +769,7 @@ async function createConversation(data) {
   cacheStore.setConversation(conv);
 
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     setDoc(doc(firestoreDb, 'conversations', id), conv).catch(err => {
       handleFirestoreError(err, OperationType.WRITE, `conversations/${id}`);
     });
@@ -767,7 +784,7 @@ async function getConversationById(id) {
   if (cached) return cached;
 
   await ensureInit();
-  if (!firestoreDb) return null;
+  if (!canUseFirestore()) return null;
   try {
     const snap = await getDoc(doc(firestoreDb, 'conversations', String(id)));
     if (snap.exists()) {
@@ -933,7 +950,7 @@ async function findNotesForUser(userId) {
 async function updateConversation(id, updates) {
   const updated = cacheStore.updateConversation(id, updates);
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     updateDoc(doc(firestoreDb, 'conversations', String(id)), updates).catch(err => {
       handleFirestoreError(err, OperationType.UPDATE, `conversations/${id}`);
     });
@@ -944,7 +961,7 @@ async function updateConversation(id, updates) {
 async function deleteConversation(id) {
   cacheStore.deleteConversation(id);
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     deleteDoc(doc(firestoreDb, 'conversations', String(id))).catch(err => {
       handleFirestoreError(err, OperationType.DELETE, `conversations/${id}`);
     });
@@ -1168,7 +1185,7 @@ async function createMessage(convId, msgData) {
   });
 
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     setDoc(doc(firestoreDb, 'conversations', String(convId), 'messages', id), message).catch(err => {
       handleFirestoreError(err, OperationType.WRITE, `conversations/${convId}/messages/${id}`);
     });
@@ -1389,7 +1406,7 @@ async function getMessageById(convId, messageId) {
   let msg = cacheStore.getMessageById(convId, messageId);
   if (msg) return msg;
   await ensureInit();
-  if (firestoreDb && convId) {
+  if (canUseFirestore() && convId) {
     try {
       const snap = await getDoc(doc(firestoreDb, 'conversations', String(convId), 'messages', String(messageId)));
       if (snap.exists()) {
@@ -1419,7 +1436,7 @@ async function getMessageById(convId, messageId) {
 async function updateMessage(convId, messageId, updates) {
   const updated = cacheStore.updateMessage(convId, messageId, updates);
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     updateDoc(doc(firestoreDb, 'conversations', String(convId), 'messages', String(messageId)), updates).catch(err => {
       handleFirestoreError(err, OperationType.UPDATE, `conversations/${convId}/messages/${messageId}`);
     });
@@ -1451,7 +1468,7 @@ async function markConversationRead(convId, readerUserId) {
   }
 
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     updateDoc(doc(firestoreDb, 'conversations', String(convId)), {
       [`members.${readerUserId}.last_read_at`]: readAt,
       [`members.${readerUserId}.unread_count`]: 0,
@@ -1477,7 +1494,7 @@ async function markConversationUnread(convId, userId) {
   };
   cacheStore.updateConversation(convId, { members });
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     updateDoc(doc(firestoreDb, 'conversations', String(convId)), {
       [`members.${userId}.unread_count`]: nextCount,
       [`members.${userId}.marked_unread`]: true
@@ -1626,7 +1643,7 @@ async function createStatus({ userId, content, bgColor, mediaUrl, mediaType, med
   cacheStore.addStatus(status);
 
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     setDoc(doc(firestoreDb, 'statuses', id), status).catch(err => {
       handleFirestoreError(err, OperationType.WRITE, `statuses/${id}`);
     });
@@ -1638,7 +1655,7 @@ async function createStatus({ userId, content, bgColor, mediaUrl, mediaType, med
 async function getActiveStatuses(viewerUserId) {
   await ensureInit();
   const nowMs = Date.now();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     try {
       const snap = await getDocs(query(
         collection(firestoreDb, 'statuses'),
@@ -1680,7 +1697,7 @@ async function getActiveStatuses(viewerUserId) {
     if (expiresMs <= nowMs || (nowMs - createdMs >= 24 * 60 * 60 * 1000)) {
       // Auto-delete permanently after 24 hours
       cacheStore.deleteStatus(s.id);
-      if (firestoreDb) {
+      if (canUseFirestore()) {
         deleteDoc(doc(firestoreDb, 'statuses', String(s.id))).catch(err => {
           handleFirestoreError(err, OperationType.DELETE, `statuses/${s.id}`);
         });
@@ -1727,7 +1744,7 @@ async function markStatusViewed(statusId, viewerUserId) {
     viewers.push(String(viewerUserId));
     cacheStore.updateStatus(statusId, { viewers });
     await ensureInit();
-    if (firestoreDb) {
+    if (canUseFirestore()) {
       updateDoc(doc(firestoreDb, 'statuses', String(statusId)), {
         viewers: arrayUnion(String(viewerUserId))
       }).catch(err => {
@@ -1744,7 +1761,7 @@ async function deleteStatus(statusId, userId, isAdmin = false) {
   if (!isAdmin && String(s.user_id) !== String(userId)) return false;
   cacheStore.deleteStatus(statusId);
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     deleteDoc(doc(firestoreDb, 'statuses', String(statusId))).catch(err => {
       handleFirestoreError(err, OperationType.DELETE, `statuses/${statusId}`);
     });
@@ -1768,7 +1785,7 @@ async function cleanupExpiredStatuses() {
     const expiresMs = s.expires_at ? new Date(s.expires_at).getTime() : (createdMs + 24 * 60 * 60 * 1000);
     if (expiresMs <= nowMs || (nowMs - createdMs >= 24 * 60 * 60 * 1000)) {
       cacheStore.deleteStatus(s.id);
-      if (firestoreDb) {
+      if (canUseFirestore()) {
         deleteDoc(doc(firestoreDb, 'statuses', String(s.id))).catch(err => {
           handleFirestoreError(err, OperationType.DELETE, `statuses/${s.id}`);
         });
@@ -1794,7 +1811,7 @@ async function reactToStatus(statusId, userId, emoji) {
   else reactions[String(userId)] = clean;
   cacheStore.updateStatus(statusId, { reactions });
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     updateDoc(doc(firestoreDb, 'statuses', String(statusId)), { reactions }).catch(err => {
       handleFirestoreError(err, OperationType.UPDATE, `statuses/${statusId}`);
     });
@@ -1893,7 +1910,7 @@ async function createPost({ userId, caption, imageUrl, imageMime, mediaItems = [
   cacheStore.addPost(post);
 
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     setDoc(doc(firestoreDb, 'posts', id), post).catch(err => {
       handleFirestoreError(err, OperationType.WRITE, `posts/${id}`);
     });
@@ -2041,7 +2058,7 @@ async function getPosts(currentUserId, limitCount = 50, feedType = 'for-you') {
 async function getPostDetails(postId, currentUserId) {
   await ensureInit();
   let p = cacheStore.getPostById(postId);
-  if (!p && firestoreDb) {
+  if (!p && canUseFirestore()) {
     try {
       const snap = await getDoc(doc(firestoreDb, 'posts', String(postId)));
       if (snap.exists()) {
@@ -2124,7 +2141,7 @@ async function deletePost(postId, userId, allowAdmin = false) {
   if (!allowAdmin && p.user_id !== String(userId)) return false;
   cacheStore.deletePost(postId);
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     deleteDoc(doc(firestoreDb, 'posts', String(postId))).catch(err => {
       handleFirestoreError(err, OperationType.DELETE, `posts/${postId}`);
     });
@@ -2146,7 +2163,7 @@ async function togglePostLike(postId, userId) {
   }
   cacheStore.updatePost(postId, { likes: nextLikes });
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     updateDoc(doc(firestoreDb, 'posts', String(postId)), { likes: nextLikes }).catch(err => {
       handleFirestoreError(err, OperationType.UPDATE, `posts/${postId}`);
     });
@@ -2168,7 +2185,7 @@ async function togglePostRepost(postId, userId) {
   }
   cacheStore.updatePost(postId, { reposts: nextReposts });
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     updateDoc(doc(firestoreDb, 'posts', String(postId)), { reposts: nextReposts }).catch(err => {
       handleFirestoreError(err, OperationType.UPDATE, `posts/${postId}`);
     });
@@ -2190,7 +2207,7 @@ async function togglePostBookmark(postId, userId) {
   }
   cacheStore.updatePost(postId, { bookmarks: nextBookmarks });
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     updateDoc(doc(firestoreDb, 'posts', String(postId)), { bookmarks: nextBookmarks }).catch(err => {
       handleFirestoreError(err, OperationType.UPDATE, `posts/${postId}`);
     });
@@ -2236,7 +2253,7 @@ async function addPostComment(postId, { userId, content }) {
   }
 
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     setDoc(doc(firestoreDb, 'posts', String(postId), 'comments', commentId), comment).catch(err => {
       handleFirestoreError(err, OperationType.WRITE, `posts/${postId}/comments/${commentId}`);
     });
@@ -2257,7 +2274,7 @@ async function addPostComment(postId, { userId, content }) {
 
 async function getPostComments(postId) {
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     try {
       const snap = await getDocs(query(
         collection(firestoreDb, 'posts', String(postId), 'comments'),
@@ -2374,7 +2391,7 @@ async function createCallSession({ id, conversationId, initiatorId, targetUserId
   };
   cacheStore.addCallSession(call);
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     setDoc(doc(firestoreDb, 'call_sessions', callId), call).catch(err => {
       handleFirestoreError(err, OperationType.WRITE, `call_sessions/${callId}`);
     });
@@ -2386,7 +2403,7 @@ async function getCallSession(callId) {
   let call = cacheStore.getCallSession(callId);
   if (call) return call;
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     try {
       const snap = await getDoc(doc(firestoreDb, 'call_sessions', String(callId)));
       if (snap.exists()) {
@@ -2408,7 +2425,7 @@ async function updateCallSessionState(callId, state, extraUpdates = {}) {
   }
   const updated = cacheStore.updateCallSession(callId, updates);
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     updateDoc(doc(firestoreDb, 'call_sessions', String(callId)), updates).catch(err => {
       handleFirestoreError(err, OperationType.UPDATE, `call_sessions/${callId}`);
     });
@@ -2490,7 +2507,7 @@ async function getActiveCallForConversation(conversationId) {
   );
   if (active) return active;
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     try {
       const q = query(
         collection(firestoreDb, 'call_sessions'),
@@ -2517,7 +2534,7 @@ async function getActiveGroupCall(conversationId) {
   );
   if (active) return active;
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     try {
       const q = query(
         collection(firestoreDb, 'call_sessions'),
@@ -2540,7 +2557,7 @@ async function getActiveGroupCall(conversationId) {
 
 async function getCallHistory(conversationId) {
   await ensureInit();
-  if (firestoreDb && conversationId) {
+  if (canUseFirestore() && conversationId) {
     try {
       const q = query(
         collection(firestoreDb, 'call_sessions'),
@@ -2671,7 +2688,7 @@ async function getFriendshipState(viewerId, targetId) {
 
 async function syncFriendRequestDoc(reqObj) {
   await ensureInit();
-  if (firestoreDb && reqObj) {
+  if (canUseFirestore() && reqObj) {
     setDoc(doc(firestoreDb, 'friend_requests', String(reqObj.id)), reqObj).catch(err => {
       handleFirestoreError(err, OperationType.WRITE, `friend_requests/${reqObj.id}`);
     });
@@ -2680,7 +2697,7 @@ async function syncFriendRequestDoc(reqObj) {
 
 async function deleteFriendRequestDoc(id) {
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     deleteDoc(doc(firestoreDb, 'friend_requests', String(id))).catch(err => {
       handleFirestoreError(err, OperationType.DELETE, `friend_requests/${id}`);
     });
@@ -2982,7 +2999,7 @@ async function cleanupRelationshipsOnBlock(blockerId, targetId) {
 // ---------------- MESSAGE REQUESTS ----------------
 async function syncMessageRequestDoc(mrObj) {
   await ensureInit();
-  if (firestoreDb && mrObj) {
+  if (canUseFirestore() && mrObj) {
     setDoc(doc(firestoreDb, 'message_requests', String(mrObj.id)), mrObj).catch(err => {
       handleFirestoreError(err, OperationType.WRITE, `message_requests/${mrObj.id}`);
     });
@@ -2991,7 +3008,7 @@ async function syncMessageRequestDoc(mrObj) {
 
 async function deleteMessageRequestDoc(id) {
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     deleteDoc(doc(firestoreDb, 'message_requests', String(id))).catch(err => {
       handleFirestoreError(err, OperationType.DELETE, `message_requests/${id}`);
     });
@@ -3365,7 +3382,7 @@ async function createSupportTicket({
 
   cacheStore.setSupportTicket(ticket);
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     setDoc(doc(firestoreDb, 'support_tickets', id), ticket).catch((err) => {
       handleFirestoreError(err, OperationType.WRITE, `support_tickets/${id}`);
     });
@@ -3383,7 +3400,7 @@ async function updateSupportTicket(id, updates) {
   };
   cacheStore.setSupportTicket(updated);
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     setDoc(doc(firestoreDb, 'support_tickets', String(id)), updated, { merge: true }).catch((err) => {
       handleFirestoreError(err, OperationType.UPDATE, `support_tickets/${id}`);
     });
@@ -3424,7 +3441,7 @@ async function getChatFoldersForUser(userId) {
   let folders = cacheStore.getChatFolders(uid);
   if (!folders) {
     await ensureInit();
-    if (firestoreDb) {
+    if (canUseFirestore()) {
       try {
         const snap = await getDoc(doc(firestoreDb, 'chat_folders', uid));
         if (snap.exists() && Array.isArray(snap.data()?.folders)) {
@@ -3455,7 +3472,7 @@ async function saveChatFoldersForUser(userId, folders) {
   }));
   cacheStore.setChatFolders(uid, normalized);
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     setDoc(doc(firestoreDb, 'chat_folders', uid), { user_id: uid, folders: normalized, updated_at: new Date().toISOString() }).catch((err) => {
       handleFirestoreError(err, OperationType.WRITE, `chat_folders/${uid}`);
     });
@@ -3495,7 +3512,7 @@ async function createMessageReminder({ userId, conversationId, remindAt, note = 
   };
   cacheStore.setMessageReminder(reminder);
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     setDoc(doc(firestoreDb, 'message_reminders', reminder.id), reminder).catch((err) => {
       handleFirestoreError(err, OperationType.WRITE, `message_reminders/${reminder.id}`);
     });
@@ -3516,7 +3533,7 @@ async function deleteMessageReminder(id, userId) {
   if (String(rem.user_id) !== String(userId)) throw createHttpError('Not authorized', 403);
   cacheStore.deleteMessageReminder(id);
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     deleteDoc(doc(firestoreDb, 'message_reminders', String(id))).catch((err) => {
       handleFirestoreError(err, OperationType.DELETE, `message_reminders/${id}`);
     });
@@ -3534,7 +3551,7 @@ async function processDueReminders(io) {
 
     const triggeredAt = new Date().toISOString();
     cacheStore.setMessageReminder({ ...rem, triggered_at: triggeredAt });
-    if (firestoreDb) {
+    if (canUseFirestore()) {
       updateDoc(doc(firestoreDb, 'message_reminders', String(rem.id)), { triggered_at: triggeredAt }).catch(() => {});
     }
 
@@ -3587,7 +3604,7 @@ async function createAiConversation(userId, { title = 'New AI Chat', model = 'gp
   };
   cacheStore.setAiConversation(conv);
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     setDoc(doc(firestoreDb, 'ai_conversations', id), conv).catch((err) => {
       handleFirestoreError(err, OperationType.WRITE, `ai_conversations/${id}`);
     });
@@ -3598,7 +3615,7 @@ async function createAiConversation(userId, { title = 'New AI Chat', model = 'gp
 async function getAiConversationsForUser(userId, search = '') {
   const uid = String(userId);
   await ensureInit();
-  if (firestoreDb && firebaseAuth?.currentUser) {
+  if (canUseFirestore()) {
     try {
       const q = query(
         collection(firestoreDb, 'ai_conversations'),
@@ -3639,7 +3656,7 @@ async function getAiConversationById(id, userId = null) {
   let conv = cacheStore.getAiConversationById(id);
   if (!conv) {
     await ensureInit();
-    if (firestoreDb) {
+    if (canUseFirestore()) {
       try {
         const snap = await getDoc(doc(firestoreDb, 'ai_conversations', String(id)));
         if (snap.exists()) {
@@ -3681,7 +3698,7 @@ async function updateAiConversation(id, userId, updates = {}) {
 
   const updated = cacheStore.updateAiConversation(id, allowed);
   await ensureInit();
-  if (firestoreDb && updated) {
+  if (canUseFirestore() && updated) {
     setDoc(doc(firestoreDb, 'ai_conversations', String(id)), updated, { merge: true }).catch((err) => {
       handleFirestoreError(err, OperationType.WRITE, `ai_conversations/${id}`);
     });
@@ -3695,7 +3712,7 @@ async function deleteAiConversation(id, userId) {
   const msgs = cacheStore.getAiMessages(id);
   cacheStore.deleteAiConversation(id);
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     for (const m of msgs) {
       deleteDoc(doc(firestoreDb, 'ai_conversations', String(id), 'messages', String(m.id))).catch(() => {});
     }
@@ -3721,7 +3738,7 @@ async function getAiMessages(convId, userId) {
   let msgs = cacheStore.getAiMessages(convId);
   if (msgs.length === 0) {
     await ensureInit();
-    if (firestoreDb && firebaseAuth?.currentUser) {
+    if (canUseFirestore()) {
       try {
         const q = query(
           collection(firestoreDb, 'ai_conversations', String(convId), 'messages'),
@@ -3770,7 +3787,7 @@ async function addAiMessage(convId, userId, msgData) {
     message_count: allMsgs.length
   });
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     setDoc(doc(firestoreDb, 'ai_conversations', String(convId), 'messages', id), message).catch((err) => {
       handleFirestoreError(err, OperationType.WRITE, `ai_conversations/${convId}/messages/${id}`);
     });
@@ -3787,7 +3804,7 @@ async function updateAiMessage(convId, userId, msgId, updates = {}) {
   });
   if (!updated) return null;
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     setDoc(doc(firestoreDb, 'ai_conversations', String(convId), 'messages', String(msgId)), updated, { merge: true }).catch((err) => {
       handleFirestoreError(err, OperationType.WRITE, `ai_conversations/${convId}/messages/${msgId}`);
     });
@@ -3806,7 +3823,7 @@ async function truncateAiMessagesFrom(convId, userId, fromMsgId) {
     message_count: remaining.length
   });
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     for (const m of removed) {
       deleteDoc(doc(firestoreDb, 'ai_conversations', String(convId), 'messages', String(m.id))).catch(() => {});
     }
@@ -3836,7 +3853,7 @@ async function createAiWorkspace(userId, { name = 'Project Workspace' } = {}) {
   };
   cacheStore.setAiWorkspace(ws);
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     setDoc(doc(firestoreDb, 'ai_workspaces', id), ws).catch((err) => {
       handleFirestoreError(err, OperationType.WRITE, `ai_workspaces/${id}`);
     });
@@ -3847,7 +3864,7 @@ async function createAiWorkspace(userId, { name = 'Project Workspace' } = {}) {
 async function getAiWorkspacesForUser(userId) {
   const uid = String(userId);
   await ensureInit();
-  if (firestoreDb && firebaseAuth?.currentUser) {
+  if (canUseFirestore()) {
     try {
       const q = query(
         collection(firestoreDb, 'ai_workspaces'),
@@ -3878,7 +3895,7 @@ async function getAiWorkspaceById(id, userId = null) {
   let ws = cacheStore.getAiWorkspaceById(id);
   if (!ws) {
     await ensureInit();
-    if (firestoreDb) {
+    if (canUseFirestore()) {
       try {
         const snap = await getDoc(doc(firestoreDb, 'ai_workspaces', String(id)));
         if (snap.exists()) {
@@ -3900,7 +3917,7 @@ async function saveAiWorkspace(ws) {
   const updated = { ...ws, updated_at: new Date().toISOString() };
   cacheStore.setAiWorkspace(updated);
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     setDoc(doc(firestoreDb, 'ai_workspaces', String(updated.id)), updated, { merge: true }).catch((err) => {
       handleFirestoreError(err, OperationType.WRITE, `ai_workspaces/${updated.id}`);
     });
@@ -3913,7 +3930,7 @@ async function deleteAiWorkspace(id, userId) {
   if (!ws) return false;
   cacheStore.deleteAiWorkspace(id);
   await ensureInit();
-  if (firestoreDb) {
+  if (canUseFirestore()) {
     deleteDoc(doc(firestoreDb, 'ai_workspaces', String(id))).catch((err) => {
       handleFirestoreError(err, OperationType.DELETE, `ai_workspaces/${id}`);
     });

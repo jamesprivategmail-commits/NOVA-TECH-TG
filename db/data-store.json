@@ -19655,6 +19655,30 @@
       "created_at": "2026-12-04T23:07:44.985Z",
       "updated_at": "2026-12-05T09:17:58.040Z",
       "last_seen": "2026-12-05T09:17:58.040Z"
+    },
+    "u_1796967836706_6e37b6": {
+      "id": "u_1796967836706_6e37b6",
+      "nova_id": "+1-626-715-1555",
+      "display_name": "Yyyy",
+      "email": null,
+      "password_hash": "$2a$10$yqUA6vtM5x3eSA5MK7bbpekorlb2oyLKh0vkqH2B8jqS.YRFqisdG",
+      "avatar_color": "#5E5CE6",
+      "avatar_url": null,
+      "avatar_data": null,
+      "avatar_mime": null,
+      "bio": "",
+      "friends": [],
+      "following": [],
+      "blocked_user_ids": [],
+      "privacy_settings": {},
+      "is_verified": false,
+      "is_admin": false,
+      "number_locked": false,
+      "is_banned": false,
+      "ban_reason": null,
+      "created_at": "2026-12-11T05:43:56.706Z",
+      "updated_at": "2026-12-11T05:47:17.330Z",
+      "last_seen": "2026-12-11T05:47:17.330Z"
     }
   },
   "conversations": {
@@ -29865,6 +29889,80 @@
       },
       "blocked_by_me": false,
       "blocked_me": false
+    },
+    "dm_dark_pair_u_1796967836706_6e37b6": {
+      "id": "dm_dark_pair_u_1796967836706_6e37b6",
+      "type": "dm",
+      "name": "DARK PAIR",
+      "avatar_color": "#7C3AED",
+      "avatar_url": null,
+      "owner_id": "u_dark_pair",
+      "is_verified": false,
+      "invite_code": null,
+      "member_ids": [
+        "u_1796967836706_6e37b6",
+        "u_dark_pair"
+      ],
+      "members": {
+        "u_1796967836706_6e37b6": {
+          "role": "member",
+          "joined_at": "2026-12-11T05:43:57.889Z"
+        },
+        "u_dark_pair": {
+          "role": "owner",
+          "joined_at": "2026-12-11T05:43:57.889Z"
+        }
+      },
+      "description": "",
+      "visibility": "private",
+      "is_locked": false,
+      "locked_by": null,
+      "locked_at": null,
+      "locked_permissions": {
+        "messaging": true,
+        "media": true,
+        "reactions": false,
+        "add_members": true,
+        "edit_info": true,
+        "pin_messages": true,
+        "create_polls": true,
+        "voice_calls": true
+      },
+      "admin_permissions": {},
+      "banned_user_ids": [],
+      "slow_mode_seconds": 0,
+      "settings": {
+        "public": false,
+        "who_can_edit_info": "admin",
+        "who_can_add_members": "all",
+        "who_can_pin": "all"
+      },
+      "audit_log": [],
+      "last_message": null,
+      "last_message_at": null,
+      "last_sender_id": null,
+      "pinned": false,
+      "archived": false,
+      "muted": false,
+      "wallpaper": null,
+      "created_at": "2026-12-11T05:43:57.890Z",
+      "role": "member",
+      "marked_unread": false,
+      "last_read_at": null,
+      "unread_count": 0,
+      "other_user": {
+        "id": "u_dark_pair",
+        "nova_id": "DARK-PAIR",
+        "display_name": "DARK PAIR",
+        "avatar_color": "#7C3AED",
+        "avatar_url": "/assets/logo.jpg",
+        "is_verified": true,
+        "last_seen": "2026-09-20T23:33:30.096Z",
+        "hide_last_seen": false,
+        "hide_online": false
+      },
+      "blocked_by_me": false,
+      "blocked_me": false
     }
   },
   "messages": {
@@ -30983,6 +31081,18 @@
     ],
     "u_1794989602138_defe28": [
       {
+        "id": "n_1796967850913_524631",
+        "user_id": "u_1794989602138_defe28",
+        "actor_id": "u_1796967836706_6e37b6",
+        "type": "friend_request",
+        "payload": {
+          "requestId": "fr_1796967850883_edc85103",
+          "senderId": "u_1796967836706_6e37b6"
+        },
+        "read_at": null,
+        "created_at": "2026-12-11T05:44:10.913Z"
+      },
+      {
         "id": "n_1796447740096_0f973d",
         "user_id": "u_1794989602138_defe28",
         "actor_id": "u_admin_primary",
@@ -31006,6 +31116,48 @@
         },
         "read_at": null,
         "created_at": "2026-12-05T05:15:24.796Z"
+      }
+    ],
+    "u_1794084225303_b16783": [
+      {
+        "id": "n_1796967847807_b20220",
+        "user_id": "u_1794084225303_b16783",
+        "actor_id": "u_1796967836706_6e37b6",
+        "type": "friend_request",
+        "payload": {
+          "requestId": "fr_1796967847764_1d7eb587",
+          "senderId": "u_1796967836706_6e37b6"
+        },
+        "read_at": null,
+        "created_at": "2026-12-11T05:44:07.808Z"
+      }
+    ],
+    "u_1794084280145_91ad77": [
+      {
+        "id": "n_1796967850144_42ef17",
+        "user_id": "u_1794084280145_91ad77",
+        "actor_id": "u_1796967836706_6e37b6",
+        "type": "friend_request",
+        "payload": {
+          "requestId": "fr_1796967850110_a00c86fa",
+          "senderId": "u_1796967836706_6e37b6"
+        },
+        "read_at": null,
+        "created_at": "2026-12-11T05:44:10.144Z"
+      }
+    ],
+    "u_admin_primary": [
+      {
+        "id": "n_1796967851945_0dc45c",
+        "user_id": "u_admin_primary",
+        "actor_id": "u_1796967836706_6e37b6",
+        "type": "friend_request",
+        "payload": {
+          "requestId": "fr_1796967851917_bdc5bb49",
+          "senderId": "u_1796967836706_6e37b6"
+        },
+        "read_at": null,
+        "created_at": "2026-12-11T05:44:11.945Z"
       }
     ]
   },
@@ -31060,6 +31212,38 @@
       "status": "pending",
       "created_at": "2026-12-05T05:15:24.763Z",
       "updated_at": "2026-12-05T05:15:24.763Z"
+    },
+    "fr_1796967847764_1d7eb587": {
+      "id": "fr_1796967847764_1d7eb587",
+      "sender_id": "u_1796967836706_6e37b6",
+      "recipient_id": "u_1794084225303_b16783",
+      "status": "pending",
+      "created_at": "2026-12-11T05:44:07.764Z",
+      "updated_at": "2026-12-11T05:44:07.764Z"
+    },
+    "fr_1796967850110_a00c86fa": {
+      "id": "fr_1796967850110_a00c86fa",
+      "sender_id": "u_1796967836706_6e37b6",
+      "recipient_id": "u_1794084280145_91ad77",
+      "status": "pending",
+      "created_at": "2026-12-11T05:44:10.110Z",
+      "updated_at": "2026-12-11T05:44:10.110Z"
+    },
+    "fr_1796967850883_edc85103": {
+      "id": "fr_1796967850883_edc85103",
+      "sender_id": "u_1796967836706_6e37b6",
+      "recipient_id": "u_1794989602138_defe28",
+      "status": "pending",
+      "created_at": "2026-12-11T05:44:10.883Z",
+      "updated_at": "2026-12-11T05:44:10.883Z"
+    },
+    "fr_1796967851917_bdc5bb49": {
+      "id": "fr_1796967851917_bdc5bb49",
+      "sender_id": "u_1796967836706_6e37b6",
+      "recipient_id": "u_admin_primary",
+      "status": "pending",
+      "created_at": "2026-12-11T05:44:11.917Z",
+      "updated_at": "2026-12-11T05:44:11.917Z"
     }
   },
   "message_requests": {
@@ -31162,6 +31346,80 @@
       }
     ],
     "u_1796462309610_07cfaa": [
+      {
+        "id": "all",
+        "name": "All",
+        "kind": "system",
+        "order": 0,
+        "conversationIds": []
+      },
+      {
+        "id": "personal",
+        "name": "Personal",
+        "kind": "system",
+        "order": 1,
+        "conversationIds": []
+      },
+      {
+        "id": "groups",
+        "name": "Groups",
+        "kind": "system",
+        "order": 2,
+        "conversationIds": []
+      },
+      {
+        "id": "unread",
+        "name": "Unread",
+        "kind": "system",
+        "order": 3,
+        "conversationIds": []
+      },
+      {
+        "id": "work",
+        "name": "Work",
+        "kind": "custom",
+        "order": 4,
+        "conversationIds": []
+      }
+    ],
+    "u_1796967836706_6e37b6": [
+      {
+        "id": "all",
+        "name": "All",
+        "kind": "system",
+        "order": 0,
+        "conversationIds": []
+      },
+      {
+        "id": "personal",
+        "name": "Personal",
+        "kind": "system",
+        "order": 1,
+        "conversationIds": []
+      },
+      {
+        "id": "groups",
+        "name": "Groups",
+        "kind": "system",
+        "order": 2,
+        "conversationIds": []
+      },
+      {
+        "id": "unread",
+        "name": "Unread",
+        "kind": "system",
+        "order": 3,
+        "conversationIds": []
+      },
+      {
+        "id": "work",
+        "name": "Work",
+        "kind": "custom",
+        "order": 4,
+        "conversationIds": []
+      }
+    ],
+    "u_nonexistent_test_123": [
       {
         "id": "all",
         "name": "All",

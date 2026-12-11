@@ -253,7 +253,9 @@ export function initChat() {
     callBtn: $('#chat-call-btn'),
     videoBtn: $('#chat-video-btn'),
     searchBtn: $('#chat-search-btn'),
+    moreWrap: $('#chat-more-wrap'),
     moreBtn: $('#chat-more-btn'),
+    moreMenu: $('#chat-more-menu'),
     searchBar: $('#chat-searchbar'),
     searchInput: $('#chat-search-input'),
     searchGo: $('#chat-search-go'),
@@ -354,7 +356,28 @@ export function initChat() {
     }
   });
 
-  els.moreBtn?.addEventListener('click', openChatMenu);
+  els.moreBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleChatMenu();
+  });
+  els.moreMenu?.addEventListener('click', (e) => {
+    const item = e.target.closest('[data-act]');
+    if (!item || !state.activeConv) return;
+    const act = item.dataset.act;
+    const conv = state.activeConv;
+    const role = conv.role || conv.members?.[state.me?.id]?.role;
+    closeChatMenu();
+    handleChatAction(act, conv, role);
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!els.moreWrap || els.moreMenu?.classList.contains('hidden')) return;
+    if (!els.moreWrap.contains(e.target)) closeChatMenu();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && els.moreMenu && !els.moreMenu.classList.contains('hidden')) {
+      closeChatMenu();
+    }
+  });
   els.replyCancel?.addEventListener('click', clearReply);
   els.attachCancel?.addEventListener('click', () => clearAttachment());
 
@@ -634,6 +657,7 @@ export async function openConversation(conv, { skipScrollToEnd = false } = {}) {
 
   state.activeConv = conv;
   state.viewOnceComposer = false;
+  closeChatMenu();
   syncViewOnceUI();
   applyActiveWallpaper(conv);
   replyTo = null;
@@ -763,6 +787,7 @@ export function closeConversation() {
   messagePollTimer = null;
   state.activeConv = null;
   state.viewOnceComposer = false;
+  closeChatMenu();
   syncViewOnceUI();
   hideActiveCallBanner();
   els.screen.hidden = true;
@@ -1129,15 +1154,26 @@ function messageHtml(msg, index, list) {
   const bubbleClass = ['bubble'];
   if (deleted) bubbleClass.push('deleted');
   if (msg.view_once) bubbleClass.push('is-view-once');
+  const isSticker = !deleted && !msg.view_once && !msg.code_snippet && msg.media_type === 'sticker' && Boolean(messageMediaUrl(msg));
+  const isFailed = msg._status === 'failed';
+  const inlineMeta = !isSticker && !isFailed;
+  if (inlineMeta) bubbleClass.push('has-inline-meta');
+  const textHtml = !deleted && !msg.view_once && msg.content
+    ? `<span class="text">${linkify(msg.content)}</span>`
+    : '';
+  const meta = metaHtml(msg);
+  const textRowHtml = inlineMeta && textHtml
+    ? `<div class="bubble-text-line">${textHtml}${meta}</div>`
+    : (inlineMeta ? `${textHtml}${meta}` : textHtml);
   const inner = deleted
-    ? `<span class="text">${icon('alert')} This message was deleted</span>`
+    ? `<div class="bubble-text-line"><span class="text">${icon('alert')} This message was deleted</span>${inlineMeta ? meta : ''}</div>`
     : msg.view_once
-      ? `${sender}${replyQuoteHtml(msg)}${viewOnceBubbleHtml(msg)}`
-      : `${sender}${forwardedTag}${replyQuoteHtml(msg)}${mediaHtml(msg)}${msg.content ? `<span class="text">${linkify(msg.content)}</span>` : ''}`;
+      ? `${sender}${replyQuoteHtml(msg)}${viewOnceBubbleHtml(msg)}${inlineMeta ? meta : ''}`
+      : `${sender}${forwardedTag}${replyQuoteHtml(msg)}${mediaHtml(msg)}${textRowHtml}`;
   const cls = ['message'];
   if (own) cls.push('own');
   if (grouped) cls.push('grouped');
-  const moreBtn = !deleted && msg._status !== 'failed'
+  const moreBtn = !deleted && !isFailed
     ? `<button type="button" class="msg-more-btn" data-msg-menu="${escapeHtml(msg.id)}" aria-label="Message options" title="Message options">${icon('more-vertical')}</button>`
     : '';
   return `<div class="${cls.join(' ')}" data-msg="${escapeHtml(msg.id)}">
@@ -1148,7 +1184,7 @@ function messageHtml(msg, index, list) {
       ${moreBtn}
     </div>
     ${deleted ? '' : reactionsHtml(msg)}
-    ${metaHtml(msg)}
+    ${inlineMeta ? '' : meta}
   </div>`;
 }
 
@@ -2970,49 +3006,69 @@ function openChangePicturePicker(conv) {
 }
 
 // ---------------- conversation menu ----------------
+function closeChatMenu() {
+  if (!els.moreMenu) return;
+  els.moreMenu.classList.add('hidden');
+  els.moreBtn?.setAttribute('aria-expanded', 'false');
+}
+
+function toggleChatMenu(force) {
+  if (!els.moreMenu) return;
+  const open = typeof force === 'boolean' ? force : els.moreMenu.classList.contains('hidden');
+  if (!open) {
+    closeChatMenu();
+    return;
+  }
+  openChatMenu();
+}
+
+function menuRowHtml(act, ico, label, { badge = '', danger = false } = {}) {
+  return `<button type="button" class="header-submenu-item${danger ? ' is-danger' : ''}" data-act="${escapeHtml(act)}" role="menuitem">
+    <span class="header-submenu-icon">${icon(ico)}</span>
+    <span class="header-submenu-label">${escapeHtml(label)}</span>
+    ${badge ? `<span class="submenu-badge">${escapeHtml(badge)}</span>` : ''}
+  </button>`;
+}
+
 function openChatMenu() {
   const conv = state.activeConv;
-  if (!conv) return;
+  if (!conv || !els.moreMenu) return;
   const isGroup = conv.type === 'group';
   const isChannel = conv.type === 'channel';
   const role = conv.role || conv.members?.[state.me?.id]?.role;
   const canManage = ['owner', 'admin'].includes(role) || Boolean(state.me?.isAdmin);
   const pinnedCount = (state.messages[conv.id] || []).filter((m) => m.pinned_at && !m.deleted_for_everyone).length;
-  const options = [];
-  options.push(`<button class="option" data-act="call-voice">${icon('phone')}<span class="option-copy">Voice call</span></button>`);
-  options.push(`<button class="option" data-act="call-video">${icon('video')}<span class="option-copy">Video call</span></button>`);
-  if (isGroup || isChannel) options.push(`<button class="option" data-act="members">${icon('users')}<span class="option-copy">${isChannel ? 'Channel info' : 'Group information & members'}<small>${(conv.member_ids || []).length} members</small></span></button>`);
-  if ((isGroup || isChannel) && canManage) options.push(`<button class="option" data-act="change-picture">${icon('camera')}<span class="option-copy">Change ${isChannel ? 'channel' : 'group'} picture</span></button>`);
-  if (isGroup && canManage) options.push(`<button class="option" data-act="add">${icon('user-plus')}<span class="option-copy">Add member</span></button>`);
-  if (isGroup && canManage) options.push(`<button class="option" data-act="rename">${icon('edit')}<span class="option-copy">Rename group</span></button>`);
-  if (isChannel && (role === 'owner' || state.me?.isAdmin)) options.push(`<button class="option" data-act="rename">${icon('edit')}<span class="option-copy">Rename channel</span></button>`);
-  if (isChannel && conv.invite_code) options.push(`<button class="option" data-act="invite">${icon('link')}<span class="option-copy">Invite code<small>${escapeHtml(conv.invite_code)}</small></span></button>`);
-  if (pinnedCount > 0) options.push(`<button class="option" data-act="pinned-list">${icon('pin')}<span class="option-copy">Pinned messages<small>${pinnedCount} pinned</small></span></button>`);
-  options.push(`<button class="option" data-act="mark-unread">${icon('message-dot')}<span class="option-copy">Mark as unread</span></button>`);
-  options.push(`<button class="option" data-act="remind">${icon('clock')}<span class="option-copy">Remind me later<small>Schedule a chat reminder</small></span></button>`);
-  options.push(`<button class="option" data-act="wallpaper">${icon('image')}<span class="option-copy">Chat wallpaper<small>Customize background for this chat or all</small></span></button>`);
-  options.push(`<button class="option" data-act="search">${icon('search')}<span class="option-copy">Search in conversation</span></button>`);
-  options.push(`<button class="option" data-act="mute">${icon('bell')}<span class="option-copy">${conv.muted ? 'Unmute' : 'Mute'} notifications</span></button>`);
-  options.push(`<button class="option" data-act="pin">${icon('pin')}<span class="option-copy">${conv.pinned ? 'Unpin' : 'Pin'} conversation</span></button>`);
-  options.push(`<button class="option" data-act="archive">${icon('bookmark')}<span class="option-copy">${conv.archived ? 'Unarchive chat' : 'Archive chat'}</span></button>`);
+  const items = [];
+  items.push(menuRowHtml('call-video', 'video', 'Video'));
+  items.push(menuRowHtml('search', 'search', 'Search'));
+  if (pinnedCount > 0) items.push(menuRowHtml('pinned-list', 'pin', 'Pinned messages', { badge: String(pinnedCount) }));
+  if (isGroup || isChannel) items.push(menuRowHtml('members', 'users', isChannel ? 'Channel info' : 'Group info'));
+  if ((isGroup || isChannel) && canManage) items.push(menuRowHtml('change-picture', 'camera', `Change ${isChannel ? 'channel' : 'group'} picture`));
+  if (isGroup && canManage) items.push(menuRowHtml('add', 'user-plus', 'Add member'));
+  if (isGroup && canManage) items.push(menuRowHtml('rename', 'edit', 'Rename group'));
+  if (isChannel && (role === 'owner' || state.me?.isAdmin)) items.push(menuRowHtml('rename', 'edit', 'Rename channel'));
+  if (isChannel && conv.invite_code) items.push(menuRowHtml('invite', 'link', 'Copy invite code'));
+  items.push(menuRowHtml('mute', 'bell', `${conv.muted ? 'Unmute' : 'Mute'} notifications`));
+  items.push(menuRowHtml('wallpaper', 'image', 'Wallpaper'));
+  items.push(menuRowHtml('remind', 'clock', 'Remind me later'));
+  items.push(menuRowHtml('mark-unread', 'message-dot', 'Mark as unread'));
+  items.push(menuRowHtml('pin', 'pin', `${conv.pinned ? 'Unpin' : 'Pin'} chat`));
+  items.push(menuRowHtml('archive', 'archive', conv.archived ? 'Unarchive chat' : 'Archive chat'));
   if (conv.type === 'dm' && conv.other_user) {
-    options.push(`<button class="option danger" data-act="report-user">${icon('flag')}<span class="option-copy">Report user</span></button>`);
+    items.push(menuRowHtml('view-profile', 'user', 'View profile'));
   }
-  options.push(`<button class="option danger" data-act="clear">${icon('trash')}<span class="option-copy">Clear messages (for me)</span></button>`);
-  if ((isGroup || isChannel) && !canManage) options.push(`<button class="option danger" data-act="leave">${icon('logout')}<span class="option-copy">Leave</span></button>`);
-  if ((isGroup || isChannel) && canManage) options.push(`<button class="option danger" data-act="delete">${icon('trash')}<span class="option-copy">Delete conversation</span></button>`);
+  items.push('<div class="header-submenu-sep" role="separator"></div>');
+  items.push(menuRowHtml('clear', 'trash', 'Clear my chat', { danger: true }));
+  if (conv.type === 'dm' && conv.other_user) {
+    items.push(menuRowHtml('report-user', 'flag', 'Report', { danger: true }));
+    items.push(menuRowHtml(conv.blocked_by_me ? 'unblock-user' : 'block-user', 'ban', conv.blocked_by_me ? 'Unblock' : 'Block', { danger: true }));
+  }
+  if ((isGroup || isChannel) && !canManage) items.push(menuRowHtml('leave', 'logout', 'Leave', { danger: true }));
+  if ((isGroup || isChannel) && canManage) items.push(menuRowHtml('delete', 'trash', 'Delete chat', { danger: true }));
 
-  openSheet({
-    title: escapeHtml(conversationTitle(conv)),
-    body: `<div class="sheet-body">${options.join('')}</div>`,
-    onMount(sheet) {
-      sheet.querySelectorAll('[data-act]').forEach((btn) => btn.addEventListener('click', () => {
-        const act = btn.dataset.act;
-        closeSheet();
-        handleChatAction(act, conv, role);
-      }));
-    }
-  });
+  els.moreMenu.innerHTML = items.join('');
+  els.moreMenu.classList.remove('hidden');
+  els.moreBtn?.setAttribute('aria-expanded', 'true');
 }
 
 async function handleChatAction(act, conv, role) {
@@ -3025,7 +3081,32 @@ async function handleChatAction(act, conv, role) {
     if (act === 'search') return toggleSearch(true);
     if (act === 'pinned-list') return openPinnedMessagesSheet(conv);
     if (act === 'remind') return openReminderSheet(conv);
+    if (act === 'view-profile' && conv.other_user) return emit('profile:open-user', conv.other_user.id);
     if (act === 'report-user' && conv.other_user) return openReportUserSheet(conv.other_user);
+    if (act === 'block-user' && conv.other_user) {
+      const u = conv.other_user;
+      const ok = await confirmSheet({ title: 'Block user', message: `Block ${u.display_name || 'this user'}?`, confirmText: 'Block', danger: true });
+      if (!ok) return;
+      await api.block({ userId: u.id });
+      conv.blocked_by_me = true;
+      state.settings.blockedUserIds = Array.from(new Set([...(state.settings.blockedUserIds || []), u.id]));
+      updateBlockedChatState(conv);
+      emit('friends:refresh');
+      emit('status:refresh');
+      toast('User blocked', 'success');
+      return;
+    }
+    if (act === 'unblock-user' && conv.other_user) {
+      const u = conv.other_user;
+      await api.unblock(u.id);
+      conv.blocked_by_me = false;
+      state.settings.blockedUserIds = (state.settings.blockedUserIds || []).filter((id) => id !== u.id);
+      updateBlockedChatState(conv);
+      emit('friends:refresh');
+      emit('status:refresh');
+      toast('User unblocked', 'success');
+      return;
+    }
     if (act === 'mark-unread') {
       await api.markConversationUnread(conv.id);
       conv.marked_unread = true;

@@ -24,7 +24,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/app.css?v=12">
-<link rel="stylesheet" href="css/reference-upgrade.css?v=15">
+<link rel="stylesheet" href="css/reference-upgrade.css?v=16">
 </head>
 <body class="theme-light">
 
@@ -59,7 +59,8 @@
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6l-7-3Z"/><path d="m9.5 12 1.8 1.8L15 10"/></symbol>
     <symbol id="i-badge-check" viewBox="0 0 24 24"><path d="M12 2.25a9.75 9.75 0 1 1 0 19.5 9.75 9.75 0 0 1 0-19.5Z" fill="currentColor" stroke="none"/><path d="m7.8 12.2 2.65 2.65 5.75-5.7" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-phone" viewBox="0 0 24 24"><path d="M6.5 3h-2A1.5 1.5 0 0 0 3 4.5C3 12.5 11.5 21 19.5 21a1.5 1.5 0 0 0 1.5-1.5v-2a1.4 1.4 0 0 0-1.1-1.4l-3-.6a1.4 1.4 0 0 0-1.4.5l-.9 1.1a13.5 13.5 0 0 1-6.2-6.2l1.1-.9a1.4 1.4 0 0 0 .5-1.4l-.6-3A1.4 1.4 0 0 0 6.5 3Z"/></symbol>
-    <symbol id="i-phone-off" viewBox="0 0 24 24"><path d="M6.5 3h-2A1.5 1.5 0 0 0 3 4.5a18 18 0 0 0 4.9 12.1"/><path d="M10.5 20.4A18 18 0 0 0 19.5 21a1.5 1.5 0 0 0 1.5-1.5v-2a1.4 1.4 0 0 0-1.1-1.4l-3-.6a1.4 1.4 0 0 0-1.4.5l-.9 1.1a13.6 13.6 0 0 1-3.4-2.4"/><path d="m3 3 18 18"/></symbol>
+    <symbol id="i-phone-off" viewBox="0 0 24 24"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45c1.12.42 2.29.68 3.49.79A2 2 0 0 1 22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.11 1.2.37 2.37.79 3.49a2 2 0 0 1-.45 2.11L8.09 9.91"/><path d="M22 2 2 22"/></symbol>
+    <symbol id="i-phone-hangup" viewBox="0 0 24 24"><path d="M12 9c-3.7 0-7.1 1.4-9.7 3.7a1.5 1.5 0 0 0-.1 2.2l1.6 1.6a1.5 1.5 0 0 0 2 .1l2.1-1.6a1.4 1.4 0 0 0 .6-1.2v-1.9c1.1-.3 2.3-.5 3.5-.5s2.4.2 3.5.5v1.9c0 .5.2.9.6 1.2l2.1 1.6a1.5 1.5 0 0 0 2-.1l1.6-1.6a1.5 1.5 0 0 0-.1-2.2C19.1 10.4 15.7 9 12 9Z" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="6" width="12" height="12" rx="2.5"/><path d="m15 10 6-3.5v11L15 14"/></symbol>
     <symbol id="i-video-off" viewBox="0 0 24 24"><path d="M15 10.5V8.5A2.5 2.5 0 0 0 12.5 6H8"/><path d="M3.5 6.6A2.5 2.5 0 0 0 3 8.5v7A2.5 2.5 0 0 0 5.5 18h7a2.5 2.5 0 0 0 2.2-1.3"/><path d="m15 11 6-3.5v9"/><path d="m3 3 18 18"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6"/></symbol>
@@ -504,18 +505,21 @@
         </span>
       </button>
       <div class="chat-header-actions">
-        <button class="icon-btn" id="chat-call-btn" aria-label="Voice call" title="Voice call">
+        <button type="button" class="icon-btn" id="chat-call-btn" aria-label="Voice call" title="Voice call">
           <svg class="icon"><use href="#i-phone"></use></svg>
         </button>
-        <button class="icon-btn" id="chat-video-btn" aria-label="Video call" title="Video call">
+        <button type="button" class="icon-btn" id="chat-video-btn" aria-label="Video call" title="Video call">
           <svg class="icon"><use href="#i-video"></use></svg>
         </button>
-        <button class="icon-btn" id="chat-search-btn" aria-label="Search in conversation" title="Search in conversation">
+        <button type="button" class="icon-btn" id="chat-search-btn" aria-label="Search in conversation" title="Search in conversation">
           <svg class="icon"><use href="#i-search"></use></svg>
         </button>
-        <button class="icon-btn" id="chat-more-btn" aria-label="Conversation options" title="Options">
-          <svg class="icon"><use href="#i-more-vertical"></use></svg>
-        </button>
+        <div class="header-menu-anchor chat-more-anchor" id="chat-more-wrap">
+          <button type="button" class="icon-btn" id="chat-more-btn" aria-label="Conversation options" aria-haspopup="menu" aria-expanded="false" aria-controls="chat-more-menu" title="Options">
+            <svg class="icon"><use href="#i-more-vertical"></use></svg>
+          </button>
+          <div class="header-submenu chat-more-popover hidden" id="chat-more-menu" role="menu" aria-label="Conversation options"></div>
+        </div>
       </div>
     </header>
 
@@ -636,10 +640,10 @@
           </div>
           <div class="composer-input-row">
             <textarea id="composer-input" class="composer-input" rows="1" placeholder="Message" aria-label="Message" autocomplete="off"></textarea>
+            <button type="button" class="composer-icon-btn composer-inline-btn" id="composer-sticker" aria-label="Stickers" title="Stickers"><svg class="icon"><use href="#i-smile"></use></svg></button>
           </div>
           <div class="composer-right-controls">
             <button type="button" class="composer-icon-btn" id="composer-view-once-btn" aria-label="Toggle View Once" aria-pressed="false" title="View Once message"><svg class="icon"><use href="#i-view-once"></use></svg></button>
-            <button type="button" class="composer-icon-btn" id="composer-sticker" aria-label="Stickers" title="Stickers"><svg class="icon"><use href="#i-smile"></use></svg></button>
             <button type="button" class="composer-icon-btn" id="composer-voice" aria-label="Record voice note" title="Record voice note"><svg class="icon"><use href="#i-mic"></use></svg></button>
           </div>
         </div>
@@ -791,11 +795,11 @@
       <button class="call-btn" id="call-camera" aria-label="Toggle camera" title="Toggle camera"><svg class="icon"><use href="#i-video"></use></svg></button>
       <button class="call-btn hidden" id="call-flip" aria-label="Switch camera" title="Switch camera"><svg class="icon"><use href="#i-camera-switch"></use></svg></button>
       <button class="call-btn hidden" id="call-participants-btn" aria-label="Participants" title="Call participants"><svg class="icon"><use href="#i-users"></use></svg></button>
-      <button class="call-btn call-btn-danger" id="call-end" aria-label="End call" title="End call"><svg class="icon"><use href="#i-phone-off"></use></svg></button>
+      <button class="call-btn call-btn-danger" id="call-end" aria-label="End call" title="End call"><svg class="icon"><use href="#i-phone-hangup"></use></svg></button>
     </div>
     <div class="call-incoming" id="call-incoming" hidden>
       <button class="call-btn call-btn-accept" id="call-accept" aria-label="Accept call"><svg class="icon"><use href="#i-phone"></use></svg></button>
-      <button class="call-btn call-btn-danger" id="call-decline" aria-label="Decline call"><svg class="icon"><use href="#i-phone-off"></use></svg></button>
+      <button class="call-btn call-btn-danger" id="call-decline" aria-label="Decline call"><svg class="icon"><use href="#i-phone-hangup"></use></svg></button>
     </div>
   </section>
 
@@ -810,7 +814,7 @@
     </div>
     <div class="call-mini-actions">
       <button class="call-mini-btn" id="call-mini-mute" aria-label="Mute microphone" title="Mute"><svg class="icon"><use href="#i-mic"></use></svg></button>
-      <button class="call-mini-btn call-mini-danger" id="call-mini-end" aria-label="End call" title="End call"><svg class="icon"><use href="#i-phone-off"></use></svg></button>
+      <button class="call-mini-btn call-mini-danger" id="call-mini-end" aria-label="End call" title="End call"><svg class="icon"><use href="#i-phone-hangup"></use></svg></button>
     </div>
   </div>
 
@@ -872,6 +876,6 @@
 
 <div class="toast-host" id="toast-host" aria-live="polite"></div>
 
-<script type="module" src="js/app.js?v=19"></script>
+<script type="module" src="js/app.js?v=20"></script>
 </body>
 </html>

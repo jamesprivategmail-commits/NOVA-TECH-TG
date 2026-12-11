@@ -357,6 +357,12 @@ export const api = {
   // storage
   upload: (data, mimeType, filename, extra = {}) => request('/storage/upload', { method: 'POST', body: { data, mimeType, filename, ...extra }, timeout: 45000 }),
 
+  // android apk / app package
+  apkStatus: () => request('/app/apk-status', { auth: false }),
+  apkDownloadUrl: () => `${BASE}/app/download-apk`,
+  uploadApk: (data, filename = 'DARK-CHAT-arm64.apk') => request('/app/upload-apk', { method: 'POST', body: { data, filename }, timeout: 120000 }),
+  deleteUploadedApk: () => request('/app/upload-apk', { method: 'DELETE' }),
+
   // ai assistant
   ai: {
     status: () => request('/ai/status'),

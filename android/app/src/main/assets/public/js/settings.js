@@ -1,10 +1,10 @@
-// settings.js - privacy & notification settings, blocked users, logout
-import { api, ApiError } from './api.js';
+// settings.js - privacy & notification settings, blocked users, full APK installer, logout
+import { api, apiOrigin, isNativeShell, ApiError } from './api.js';
 import { state, emit } from './state.js';
 import { openWallpaperPicker } from './wallpaper.js';
 import { openSupportHub } from './support.js';
 import {
-  $, avatar, icon, escapeHtml, toast, openSheet, closeSheet, confirmSheet, setBusy
+  $, avatar, icon, escapeHtml, humanSize, toast, openSheet, closeSheet, confirmSheet, setBusy, fileToDataUrl
 } from './ui.js';
 
 const PRIVACY_TOGGLES = [
@@ -118,6 +118,7 @@ const SETTINGS_SUBPAGE_TITLES = {
   chats: 'Chats',
   notifications: 'Notifications',
   calls: 'Calls & Status',
+  apk: 'Install Full APK',
   support: 'Help & Support'
 };
 
@@ -266,6 +267,24 @@ function settingsSubpageHtml(subpage) {
     </div>`;
   }
 
+  if (subpage === 'apk') {
+    return `<div id="settings-apk-panel" class="stack" style="gap:12px">
+      <div class="settings-group" style="padding:18px 16px">
+        <div class="row" style="gap:14px;align-items:center">
+          <img src="assets/logo.jpg?v=5" alt="DARK CHAT" style="width:56px;height:56px;border-radius:16px;border:1px solid var(--border)">
+          <div class="stack" style="gap:3px;min-width:0;flex:1">
+            <div style="font-size:16.5px;font-weight:800">DARK CHAT Full APK</div>
+            <div class="muted" style="font-size:12.5px">Android native package · com.darkchat.app · arm64-v8a</div>
+          </div>
+          <span class="badge" style="background:var(--accent);color:#fff">v3.0.0</span>
+        </div>
+        <div class="muted" style="font-size:13px;line-height:1.5;margin-top:12px">
+          Checking available Android APK build status...
+        </div>
+      </div>
+    </div>`;
+  }
+
   return settingsGroupHtml();
 }
 
@@ -313,6 +332,11 @@ export function settingsGroupHtml() {
       </button>
     </div>
     <div class="settings-group">
+      <button type="button" class="setting" data-settings-sub="apk">
+        <span class="setting-icon">${icon('download')}</span>
+        <span class="setting-copy">Install Full APK<small>Android .apk package, offline DB &amp; native installer</small></span>
+        <span class="chevron">${icon('chevron-right')}</span>
+      </button>
       <button type="button" class="setting" data-settings-action="storage">
         <span class="setting-icon">${icon('file')}</span>
         <span class="setting-copy">Storage &amp; Data Usage</span>
@@ -398,6 +422,239 @@ export function wireSettingsGroup(root = document, { onNavigateSub } = {}) {
   root.querySelectorAll('[data-settings-action]').forEach((btn) => {
     btn.addEventListener('click', () => handleAction(btn.dataset.settingsAction));
   });
+
+  if (root.querySelector('#settings-apk-panel')) {
+    hydrateApkInstallSection(root.querySelector('#settings-apk-panel'));
+  }
+}
+
+async function downloadVerifiedApk(apkUrl, filename, btn, statusEl) {
+  setBusy(btn, true, 'Downloading APK...');
+  if (statusEl) {
+    statusEl.classList.add('hidden');
+    statusEl.textContent = '';
+  }
+  try {
+    const res = await fetch(apkUrl, {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store'
+    });
+    const contentType = String(res.headers.get('content-type') || '').toLowerCase();
+    if (!res.ok) {
+      let msg = `Download failed (${res.status})`;
+      try {
+        const errJson = await res.json();
+        if (errJson?.error) msg = errJson.error;
+      } catch { /* ignore */ }
+      throw new Error(msg);
+    }
+    if (contentType.includes('text/html') || contentType.includes('application/json')) {
+      throw new Error('The server returned a web page instead of the APK binary. Open the Shared App URL directly in Chrome and try again.');
+    }
+
+    const totalBytes = Number(res.headers.get('content-length') || 0);
+    let buffer;
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      const chunks = [];
+      let received = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          chunks.push(value);
+          received += value.byteLength;
+          if (totalBytes > 0) {
+            const pct = Math.min(99, Math.round((received / totalBytes) * 100));
+            btn.textContent = `Downloading APK... ${pct}%`;
+          } else {
+            btn.textContent = `Downloading APK... ${humanSize(received)}`;
+          }
+        }
+      }
+      const merged = new Uint8Array(received);
+      let offset = 0;
+      for (const chunk of chunks) {
+        merged.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      buffer = merged;
+    } else {
+      buffer = new Uint8Array(await res.arrayBuffer());
+    }
+
+    if (buffer.byteLength < 1024 * 1024 || buffer[0] !== 0x50 || buffer[1] !== 0x4b) {
+      throw new Error(`Invalid APK package received (${humanSize(buffer.byteLength)}). Open the public Shared App URL in Chrome to download.`);
+    }
+
+    const blob = new Blob([buffer], { type: 'application/vnd.android.package-archive' });
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = filename || 'DARK-CHAT-arm64.apk';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+    toast(`Downloaded ${filename} (${humanSize(buffer.byteLength)})`, 'success');
+  } catch (err) {
+    if (statusEl) {
+      statusEl.textContent = err.message || 'APK download failed';
+      statusEl.classList.remove('hidden');
+    }
+    toast(err.message || 'APK download failed');
+  } finally {
+    setBusy(btn, false);
+  }
+}
+
+async function hydrateApkInstallSection(panel) {
+  if (!panel) return;
+  let info = null;
+  try {
+    info = await api.apkStatus();
+  } catch {
+    info = {
+      appName: 'DARK CHAT',
+      packageId: 'com.darkchat.app',
+      version: '3.0.0',
+      arch: 'arm64-v8a',
+      hasCompiledApk: false,
+      apkDownloadUrl: null,
+      apkSizeBytes: 0,
+      apkFilename: 'DARK-CHAT-arm64.apk',
+      apiBase: apiOrigin() ? `${apiOrigin()}/api` : '/api'
+    };
+  }
+
+  const nativeRunning = isNativeShell();
+  const hasApk = Boolean(info.hasCompiledApk && info.apkDownloadUrl);
+  const apkUrl = hasApk
+    ? (/^https?:\/\//i.test(info.apkDownloadUrl) ? info.apkDownloadUrl : api.apkDownloadUrl())
+    : null;
+  const isAdmin = Boolean(state.me?.isAdmin);
+  const sizeLabel = info.apkSizeBytes > 0 ? humanSize(info.apkSizeBytes) : '8.0 MB';
+  const updatedLabel = info.apkUpdatedAt ? new Date(info.apkUpdatedAt).toLocaleDateString() : 'Ready';
+
+  panel.innerHTML = `
+    <div class="settings-group" style="padding:18px 16px">
+      <div class="row" style="gap:14px;align-items:center">
+        <img src="assets/logo.jpg?v=5" alt="DARK CHAT" style="width:58px;height:58px;border-radius:16px;border:1px solid var(--border)">
+        <div class="stack" style="gap:3px;min-width:0;flex:1">
+          <div style="font-size:17px;font-weight:800">DARK CHAT Full APK</div>
+          <div class="muted" style="font-size:12.5px">${escapeHtml(info.packageId || 'com.darkchat.app')} · ${escapeHtml(info.arch || 'arm64-v8a')}</div>
+        </div>
+        <span class="badge" style="background:${hasApk ? 'var(--green)' : 'var(--accent)'};color:#fff">${hasApk ? 'APK Ready' : `v${escapeHtml(info.version || '3.0.0')}`}</span>
+      </div>
+
+      <div class="stack" style="gap:8px;margin-top:14px;padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--surface-2, rgba(255,255,255,0.03));font-size:13px">
+        <div class="row" style="justify-content:space-between"><span class="muted">App Engine</span><b>Native Android + Embedded SQLite</b></div>
+        <div class="row" style="justify-content:space-between"><span class="muted">On-Device Chat Cache</span><b>WhatsApp-style Offline Local DB</b></div>
+        <div class="row" style="justify-content:space-between"><span class="muted">API Target</span><b style="max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(info.apiBase || '/api')}</b></div>
+        ${hasApk ? `<div class="row" style="justify-content:space-between"><span class="muted">Package Size</span><b>${escapeHtml(sizeLabel)} · ${escapeHtml(updatedLabel)}</b></div>` : ''}
+      </div>
+
+      <div id="apk-download-error" class="alert alert-error hidden" style="margin-top:12px"></div>
+
+      <div class="stack" style="gap:10px;margin-top:14px">
+        ${hasApk ? `
+          <button type="button" class="btn btn-primary btn-block" id="apk-direct-download-btn">
+            ${icon('download')} Download &amp; Install Full APK (${escapeHtml(sizeLabel)})
+          </button>
+        ` : `
+          <div class="muted" style="font-size:12.5px;line-height:1.5;padding:10px 12px;border-radius:10px;border:1px solid var(--border)">
+            The compiled APK binary is currently unavailable on this instance.
+          </div>
+        `}
+        ${!nativeRunning ? `
+          <button type="button" class="btn btn-ghost btn-block" id="apk-pwa-install-btn">
+            ${icon('plus')} Install App to Home Screen (Instant Mode)
+          </button>
+        ` : `
+          <div class="muted" style="font-size:12.5px;text-align:center">You are currently running inside the native Android shell.</div>
+        `}
+      </div>
+    </div>
+
+    ${hasApk ? `
+      <div class="settings-group" style="padding:14px 16px">
+        <div class="settings-group-title" style="padding:0 0 8px">How to install the APK on Android</div>
+        <ol class="muted" style="font-size:13px;line-height:1.65;margin:0;padding-left:18px">
+          <li>Tap <b>Download &amp; Install Full APK</b> above and wait for the verified ${escapeHtml(sizeLabel)} package to finish downloading.</li>
+          <li>Open the downloaded <b>${escapeHtml(info.apkFilename || 'DARK-CHAT-arm64.apk')}</b> file from your notifications or Files app.</li>
+          <li>If Android prompts you, enable <b>Allow from this source</b>, then tap <b>Install</b>.</li>
+        </ol>
+      </div>
+    ` : ''}
+
+    ${isAdmin ? `
+      <div class="settings-group" style="padding:14px 16px">
+        <div class="settings-group-title" style="padding:0 0 8px">Admin · Manage Hosted APK</div>
+        <div class="muted" style="font-size:12.5px;line-height:1.5;margin-bottom:10px">
+          Upload an updated <b>.apk</b> package to replace the file served to users in Settings.
+        </div>
+        <input type="file" id="admin-apk-file-input" accept=".apk,application/vnd.android.package-archive" class="hidden">
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-primary btn-sm" id="admin-apk-upload-btn">${icon('arrow-up')} ${hasApk ? 'Replace Hosted APK' : 'Upload Compiled .apk'}</button>
+          ${hasApk && info.apkSource === 'local' ? `<button type="button" class="btn btn-ghost btn-sm" id="admin-apk-remove-btn" style="color:var(--danger)">${icon('trash')} Remove APK</button>` : ''}
+        </div>
+      </div>
+    ` : ''}
+  `;
+
+  panel.querySelector('#apk-direct-download-btn')?.addEventListener('click', (e) => {
+    downloadVerifiedApk(apkUrl, info.apkFilename || 'DARK-CHAT-arm64.apk', e.currentTarget, panel.querySelector('#apk-download-error'));
+  });
+
+  panel.querySelector('#apk-pwa-install-btn')?.addEventListener('click', () => {
+    closeSheet();
+    emit('pwa:install');
+  });
+
+  if (isAdmin) {
+    const fileInput = panel.querySelector('#admin-apk-file-input');
+    const uploadBtn = panel.querySelector('#admin-apk-upload-btn');
+    const removeBtn = panel.querySelector('#admin-apk-remove-btn');
+
+    uploadBtn?.addEventListener('click', () => fileInput?.click());
+    fileInput?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      if (!file.name.toLowerCase().endsWith('.apk')) {
+        toast('Please select a valid .apk file');
+        return;
+      }
+      setBusy(uploadBtn, true, 'Uploading APK...');
+      try {
+        const dataUrl = await fileToDataUrl(file);
+        await api.uploadApk(dataUrl, file.name);
+        toast('Full APK uploaded and ready for all users', 'success');
+        await hydrateApkInstallSection(panel);
+      } catch (err) {
+        toast(err.message || 'APK upload failed');
+        setBusy(uploadBtn, false);
+      }
+    });
+
+    removeBtn?.addEventListener('click', async () => {
+      const ok = await confirmSheet({
+        title: 'Remove hosted APK',
+        message: 'Remove the uploaded .apk file from the server?',
+        confirmText: 'Remove',
+        danger: true
+      });
+      if (!ok) return;
+      try {
+        await api.deleteUploadedApk();
+        toast('Uploaded APK removed');
+        await hydrateApkInstallSection(panel);
+      } catch (err) {
+        toast(err.message || 'Failed to remove APK');
+      }
+    });
+  }
 }
 
 async function saveSetting(patch) {
@@ -588,7 +845,7 @@ function openStorageSheet() {
           <span>Cached media & files</span><b>~1.4 MB</b>
         </div>
         <div class="row" style="justify-content:space-between;font-size:14px">
-          <span>Network mode</span><b>Firebase Cloud Sync</b>
+          <span>Database engine</span><b>Embedded SQLite + Local DB</b>
         </div>
         <div class="row" style="justify-content:space-between;font-size:14px">
           <span>Auto-download photos</span><b>Wi-Fi & Cellular</b>
@@ -671,7 +928,7 @@ function openAboutSheet() {
       <img src="assets/logo.jpg?v=5" alt="DARK CHAT" style="width:72px;height:72px;border-radius:18px;margin-bottom:6px;border:1px solid var(--line)">
       <div class="title" style="font-size:20px;font-weight:800">DARK CHAT</div>
       <div class="muted" style="font-size:13px">Version 3.0.0</div>
-      <div class="muted" style="font-size:13px;max-width:320px;margin-top:6px;line-height:1.45">Private real-time messaging platform powered by WebSockets and Firebase Firestore.</div>
+      <div class="muted" style="font-size:13px;max-width:320px;margin-top:6px;line-height:1.45">Private real-time messaging platform powered by WebSockets, embedded SQLite, and on-device local storage.</div>
       ${!standalone ? `<button type="button" class="btn btn-primary btn-sm" id="about-install-btn" style="margin-top:8px">${icon('download')} Install DARK CHAT App</button>` : ''}
       <div class="stack" style="width:100%;margin-top:14px;text-align:left;gap:8px">
         <div class="option" style="border:1px solid var(--line);border-radius:12px;padding:12px">

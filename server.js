@@ -23,6 +23,7 @@ const supportRoutes = require('./routes/support');
 const folderRoutes = require('./routes/folders');
 const reminderRoutes = require('./routes/reminders');
 const aiRoutes = require('./routes/ai');
+const appPackageRoutes = require('./routes/appPackage');
 const { initSockets } = require('./sockets');
 
 require('./config/secrets');
@@ -74,6 +75,7 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/calls', callRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/ai', aiRoutes);
+app.use('/api/app', appPackageRoutes);
 
 app.get('/api/health', (req, res) => {
   res.json({
@@ -83,6 +85,10 @@ app.get('/api/health', (req, res) => {
     sqliteActive: true,
     persistenceMode: process.env.SQLITE_DB_PATH ? 'sqlite-volume' : 'sqlite-local'
   });
+});
+
+app.all('/api/*', (req, res) => {
+  res.status(404).json({ error: 'API endpoint not found' });
 });
 
 // SPA fallback

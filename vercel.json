@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "version": 2,
   "functions": {
-    "server.js": {
+    "api/index.js": {
       "maxDuration": 30,
       "includeFiles": "{public/**,db/darkchat.sqlite,downloads/dark-chat.apk,capacitor.config.json}"
     }
@@ -10,11 +10,11 @@
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": "/server.js"
+      "destination": "/api/index.js"
     },
     {
       "source": "/(.*)",
-      "destination": "/server.js"
+      "destination": "/api/index.js"
     }
   ]
 }

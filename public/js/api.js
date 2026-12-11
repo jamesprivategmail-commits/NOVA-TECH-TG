@@ -176,7 +176,7 @@ function buildUnreachableApiError(status = 0, rawUrl = '', rawBody = null, fallb
   }
   if (status === 404) {
     return new ApiError(
-      `Server (${host}) is not online yet (HTTP 404).`,
+      `API endpoint not found on ${host} (HTTP 404). Make sure the backend API is deployed.`,
       404,
       { code: 'SERVER_NOT_LIVE', host }
     );

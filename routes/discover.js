@@ -1,5 +1,5 @@
 const express = require('express');
-const { getAllUsers, getUserCount, getAllChannels, getUserById, isBlockedEitherWay, findDmBetween } = require('../db/firebase');
+const { getAllUsers, getUserCount, getAllChannels, getUserById, isBlockedEitherWay } = require('../db/firebase');
 const cacheStore = require('../db/cacheStore');
 const { requireAuth } = require('../middleware/auth');
 
@@ -25,6 +25,18 @@ router.get('/users', async (req, res) => {
       if (String(r.sender_id) === uid) outgoingMap.set(String(r.recipient_id), r.id);
     }
 
+    const dmPartnerIds = new Set();
+    for (const c of cacheStore.getAllConversations()) {
+      if (c && c.type === 'dm' && Array.isArray(c.member_ids)) {
+        const members = c.member_ids.map(String);
+        if (members.includes(uid)) {
+          for (const m of members) {
+            if (m !== uid) dmPartnerIds.add(m);
+          }
+        }
+      }
+    }
+
     const mapped = [];
     for (const user of users) {
       const tid = String(user.id);
@@ -38,9 +50,9 @@ router.get('/users', async (req, res) => {
       else if (incomingId) friendshipStatus = 'incoming_pending';
       else if (outgoingId) friendshipStatus = 'outgoing_pending';
 
-      const existingDm = isFriend ? null : await findDmBetween(uid, tid);
+      const hasExistingDm = !isFriend && dmPartnerIds.has(tid);
       const whoCanMessage = user.privacy_settings?.whoCanMessage || 'everyone';
-      const canMessageDirectly = isFriend || Boolean(existingDm);
+      const canMessageDirectly = isFriend || hasExistingDm;
       const requiresMessageRequest = !canMessageDirectly && whoCanMessage === 'everyone';
 
       mapped.push({

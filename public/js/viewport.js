@@ -91,19 +91,15 @@ export function initViewport() {
   window.addEventListener('scroll', resetWindowScroll, { passive: true });
   document.addEventListener('scroll', resetWindowScroll, { passive: true });
 
-  document.addEventListener('focusin', (e) => {
+  let focusTimer = null;
+  const scheduleViewportSync = () => {
     resetWindowScroll();
-    setTimeout(updateViewport, 30);
-    setTimeout(updateViewport, 120);
-    setTimeout(resetWindowScroll, 50);
-    setTimeout(resetWindowScroll, 150);
-  }, { passive: true });
+    clearTimeout(focusTimer);
+    focusTimer = setTimeout(updateViewport, 110);
+  };
 
-  document.addEventListener('focusout', () => {
-    setTimeout(updateViewport, 30);
-    setTimeout(updateViewport, 120);
-    setTimeout(resetWindowScroll, 50);
-  }, { passive: true });
+  document.addEventListener('focusin', scheduleViewportSync, { passive: true });
+  document.addEventListener('focusout', scheduleViewportSync, { passive: true });
 }
 
 export function getIsKeyboardOpen() {

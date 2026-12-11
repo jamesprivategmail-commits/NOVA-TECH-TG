@@ -115,6 +115,12 @@ function loadStore() {
 
 let saveTimeout = null;
 let storeDirty = false;
+let writeInFlight = false;
+let writeQueued = false;
+
+function serializeStore() {
+  return JSON.stringify(store);
+}
 
 function saveStoreSync() {
   if (saveTimeout) {
@@ -123,13 +129,13 @@ function saveStoreSync() {
   }
   try {
     const tmpPath = `${STORE_PATH}.tmp`;
-    const payload = JSON.stringify(store, null, 2);
+    const payload = serializeStore();
     fs.writeFileSync(tmpPath, payload, 'utf8');
     fs.renameSync(tmpPath, STORE_PATH);
     storeDirty = false;
   } catch (err) {
     try {
-      fs.writeFileSync(STORE_PATH, JSON.stringify(store, null, 2), 'utf8');
+      fs.writeFileSync(STORE_PATH, serializeStore(), 'utf8');
       storeDirty = false;
     } catch (fallbackErr) {
       console.error('Failed to save data-store.json:', fallbackErr.message || err.message);
@@ -137,9 +143,40 @@ function saveStoreSync() {
   }
 }
 
+async function runAsyncWrite() {
+  if (writeInFlight) {
+    writeQueued = true;
+    return;
+  }
+  writeInFlight = true;
+  try {
+    do {
+      writeQueued = false;
+      storeDirty = false;
+      const tmpPath = `${STORE_PATH}.tmp`;
+      const payload = serializeStore();
+      await fs.promises.writeFile(tmpPath, payload, 'utf8');
+      await fs.promises.rename(tmpPath, STORE_PATH);
+    } while (writeQueued || storeDirty);
+  } catch (err) {
+    try {
+      await fs.promises.writeFile(STORE_PATH, serializeStore(), 'utf8');
+    } catch (fallbackErr) {
+      console.error('Failed to save data-store.json:', fallbackErr.message || err.message);
+    }
+  } finally {
+    writeInFlight = false;
+  }
+}
+
 function scheduleSave() {
   storeDirty = true;
-  saveStoreSync();
+  if (saveTimeout) return;
+  saveTimeout = setTimeout(() => {
+    saveTimeout = null;
+    void runAsyncWrite();
+  }, 350);
+  if (typeof saveTimeout.unref === 'function') saveTimeout.unref();
 }
 
 function flushSave() {
@@ -147,7 +184,7 @@ function flushSave() {
     clearTimeout(saveTimeout);
     saveTimeout = null;
   }
-  if (storeDirty) {
+  if (storeDirty || writeInFlight || writeQueued) {
     saveStoreSync();
   }
 }
@@ -209,7 +246,7 @@ module.exports = {
     const existing = store.users[String(id)];
     if (!existing) return null;
     store.users[String(id)] = { ...existing, ...updates };
-    saveStoreSync();
+    scheduleSave();
     return store.users[String(id)];
   },
 
@@ -466,7 +503,7 @@ module.exports = {
   setFriendRequest(reqObj) {
     if (!reqObj || !reqObj.id) return;
     store.friend_requests[String(reqObj.id)] = { ...reqObj };
-    saveStoreSync();
+    scheduleSave();
   },
 
   getFriendRequestById(id) {
@@ -480,14 +517,14 @@ module.exports = {
 
   deleteFriendRequest(id) {
     delete store.friend_requests[String(id)];
-    saveStoreSync();
+    scheduleSave();
   },
 
   // Message Requests
   setMessageRequest(reqObj) {
     if (!reqObj || !reqObj.id) return;
     store.message_requests[String(reqObj.id)] = { ...reqObj };
-    saveStoreSync();
+    scheduleSave();
   },
 
   getMessageRequestById(id) {
@@ -501,14 +538,14 @@ module.exports = {
 
   deleteMessageRequest(id) {
     delete store.message_requests[String(id)];
-    saveStoreSync();
+    scheduleSave();
   },
 
   // Support Tickets
   setSupportTicket(ticket) {
     if (!ticket || !ticket.id) return;
     store.support_tickets[String(ticket.id)] = { ...ticket };
-    saveStoreSync();
+    scheduleSave();
   },
 
   getSupportTicketById(id) {
@@ -528,7 +565,7 @@ module.exports = {
 
   setChatFolders(userId, folders) {
     store.chat_folders[String(userId)] = Array.isArray(folders) ? folders : [];
-    saveStoreSync();
+    scheduleSave();
     return store.chat_folders[String(userId)];
   },
 
@@ -536,7 +573,7 @@ module.exports = {
   setMessageReminder(rem) {
     if (!rem || !rem.id) return;
     store.message_reminders[String(rem.id)] = { ...rem };
-    saveStoreSync();
+    scheduleSave();
   },
 
   getMessageReminderById(id) {
@@ -550,7 +587,7 @@ module.exports = {
 
   deleteMessageReminder(id) {
     delete store.message_reminders[String(id)];
-    saveStoreSync();
+    scheduleSave();
   },
 
   // AI Conversations
@@ -569,21 +606,21 @@ module.exports = {
   setAiConversation(conv) {
     if (!conv || !conv.id) return;
     store.ai_conversations[String(conv.id)] = { ...conv };
-    saveStoreSync();
+    scheduleSave();
   },
 
   updateAiConversation(id, updates) {
     const existing = store.ai_conversations[String(id)];
     if (!existing) return null;
     store.ai_conversations[String(id)] = { ...existing, ...updates };
-    saveStoreSync();
+    scheduleSave();
     return store.ai_conversations[String(id)];
   },
 
   deleteAiConversation(id) {
     delete store.ai_conversations[String(id)];
     delete store.ai_messages[String(id)];
-    saveStoreSync();
+    scheduleSave();
   },
 
   clearAiConversationsForUser(userId) {
@@ -596,7 +633,7 @@ module.exports = {
         removedIds.push(cid);
       }
     }
-    saveStoreSync();
+    scheduleSave();
     return removedIds;
   },
 
@@ -609,7 +646,7 @@ module.exports = {
   setAiMessages(convId, messages) {
     const cid = String(convId);
     store.ai_messages[cid] = Array.isArray(messages) ? messages : [];
-    saveStoreSync();
+    scheduleSave();
     return store.ai_messages[cid];
   },
 
@@ -622,7 +659,7 @@ module.exports = {
     } else {
       store.ai_messages[cid].push(message);
     }
-    saveStoreSync();
+    scheduleSave();
     return message;
   },
 
@@ -633,7 +670,7 @@ module.exports = {
     const idx = list.findIndex((m) => String(m.id) === String(msgId));
     if (idx === -1) return null;
     list[idx] = { ...list[idx], ...updates };
-    saveStoreSync();
+    scheduleSave();
     return { ...list[idx] };
   },
 
@@ -644,7 +681,7 @@ module.exports = {
     const idx = list.findIndex((m) => String(m.id) === String(fromMsgId));
     if (idx === -1) return [];
     const removed = list.splice(idx);
-    saveStoreSync();
+    scheduleSave();
     return removed;
   },
 
@@ -664,11 +701,11 @@ module.exports = {
   setAiWorkspace(ws) {
     if (!ws || !ws.id) return;
     store.ai_workspaces[String(ws.id)] = { ...ws };
-    saveStoreSync();
+    scheduleSave();
   },
 
   deleteAiWorkspace(id) {
     delete store.ai_workspaces[String(id)];
-    saveStoreSync();
+    scheduleSave();
   }
 };

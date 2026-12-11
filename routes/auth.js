@@ -41,6 +41,16 @@ function setSessionCookie(req, res, token) {
   });
 }
 
+function clearSessionCookie(req, res) {
+  const secure = isSecureRequest(req);
+  res.clearCookie('dc_session', {
+    path: '/',
+    sameSite: secure ? 'none' : 'lax',
+    secure,
+    partitioned: secure
+  });
+}
+
 function normalizeIdentifier(val) {
   return String(val || '').trim().toUpperCase().replace(/[\s()-]/g, '');
 }
@@ -146,8 +156,7 @@ router.post('/login', async (req, res) => {
 
 // POST /api/auth/logout
 router.post('/logout', (req, res) => {
-  const secure = isSecureRequest(req);
-  res.clearCookie('dc_session', { path: '/', sameSite: secure ? 'none' : 'lax', secure, partitioned: secure });
+  clearSessionCookie(req, res);
   res.json({ ok: true });
 });
 
@@ -156,6 +165,7 @@ router.get('/session', async (req, res) => {
   try {
     const resolved = await resolveAuthUser(req);
     if (!resolved || !resolved.user || resolved.banned) {
+      clearSessionCookie(req, res);
       return res.json({ authenticated: false, user: null });
     }
     const token = sign(resolved.user);
@@ -164,6 +174,7 @@ router.get('/session', async (req, res) => {
     return res.json({ authenticated: true, token, user: publicUser(resolved.user, { friendsCount }) });
   } catch (err) {
     console.error('Session check error:', err);
+    clearSessionCookie(req, res);
     return res.json({ authenticated: false, user: null });
   }
 });

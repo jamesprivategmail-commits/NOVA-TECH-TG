@@ -1,5 +1,7 @@
 // api.js - typed fetch wrapper over /api with the JWT and error normalisation
-import { state, saveToken, saveCachedMe } from './state.js';
+import { state, saveToken, saveCachedMe, emit } from './state.js';
+
+const FETCH_CREDENTIALS = () => (/^https?:\/\//i.test(BASE) ? 'include' : 'same-origin');
 
 function resolveApiBase() {
   try {
@@ -111,6 +113,7 @@ async function request(path, { method = 'GET', body, auth = true, timeout = 1200
       const res = await fetch(BASE + path, {
         method,
         headers,
+        credentials: FETCH_CREDENTIALS(),
         body: body !== undefined ? JSON.stringify(body) : undefined,
         signal: controller.signal
       });
@@ -124,20 +127,30 @@ async function request(path, { method = 'GET', body, auth = true, timeout = 1200
 
       if (!res.ok) {
         const message = (data && data.error) || `Request failed (${res.status})`;
-        const isCurrentSession =
-          Boolean(requestToken) &&
-          requestEpoch === state.sessionEpoch &&
-          requestToken === state.token;
-        const isSessionInvalid = res.status === 401 && auth && isCurrentSession && (
+        const isCurrentEpoch = requestEpoch === state.sessionEpoch;
+        const isAuthError = res.status === 401 && auth && isCurrentEpoch && (
           path === '/auth/me' ||
           message === 'Invalid or expired session' ||
-          message === 'Account not found'
+          message === 'Account not found' ||
+          message === 'Not authenticated' ||
+          message === 'No token provided'
         );
 
-        if (isSessionInvalid && !suppressExpired && path !== '/auth/session' && !_recovered && path !== '/auth/me') {
-          const recovered = await verifyOrRecoverSession(requestEpoch);
-          if (recovered === true) {
-            return request(path, { method, body, auth, timeout, retries, suppressExpired, _recovered: true });
+        if (isAuthError && !suppressExpired && path !== '/auth/session') {
+          if (!_recovered) {
+            const recovered = await verifyOrRecoverSession(requestEpoch);
+            if (recovered === true) {
+              return request(path, { method, body, auth, timeout, retries, suppressExpired, _recovered: true });
+            }
+            if (recovered === false && requestEpoch === state.sessionEpoch) {
+              emit('auth:expired', {
+                message: message === 'Account not found'
+                  ? 'Account no longer exists. Please log in again.'
+                  : 'Your session expired. Please log in again.'
+              });
+            }
+          } else {
+            emit('auth:expired', { message: 'Your session expired. Please log in again.' });
           }
         }
         throw new ApiError(message, res.status, data);
@@ -364,6 +377,7 @@ async function streamSsePost(path, body, { signal = null, onEvent = null } = {},
   const res = await fetch(BASE + path, {
     method,
     headers,
+    credentials: FETCH_CREDENTIALS(),
     body: JSON.stringify(body || {}),
     signal
   });
@@ -371,7 +385,11 @@ async function streamSsePost(path, body, { signal = null, onEvent = null } = {},
   if (!res.ok) {
     let errData = null;
     try { errData = await res.json(); } catch { /* ignore */ }
-    throw new ApiError((errData && errData.error) || `Request failed (${res.status})`, res.status, errData);
+    const errMessage = (errData && errData.error) || `Request failed (${res.status})`;
+    if (res.status === 401) {
+      emit('auth:expired', { message: 'Your session expired. Please log in again.' });
+    }
+    throw new ApiError(errMessage, res.status, errData);
   }
 
   if (!res.body) {

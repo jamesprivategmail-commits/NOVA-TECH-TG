@@ -1,6 +1,6 @@
 // socket.js - real-time layer over the existing Socket.IO server
-import { state, emit } from './state.js';
-import { apiOrigin } from './api.js';
+import { state, emit, saveToken } from './state.js';
+import { api, apiOrigin } from './api.js';
 
 let socket = null;
 let connecting = null;
@@ -48,7 +48,23 @@ export function connectSocket() {
 
     socket.on('connect', () => { state.socketReady = true; emit('socket:state', { connected: true }); });
     socket.on('disconnect', () => { state.socketReady = false; emit('socket:state', { connected: false }); });
-    socket.on('connect_error', (err) => { state.socketReady = false; emit('socket:state', { connected: false, error: err?.message }); });
+    socket.on('connect_error', (err) => {
+      state.socketReady = false;
+      const errMsg = err?.message || '';
+      emit('socket:state', { connected: false, error: errMsg });
+      if (errMsg === 'Invalid token' || errMsg === 'Account not found') {
+        const epochAtErr = state.sessionEpoch;
+        api.session({ retries: 0, timeout: 5000 }).then((res) => {
+          if (state.sessionEpoch !== epochAtErr) return;
+          if (!res?.authenticated) {
+            emit('auth:expired', { message: 'Your session expired. Please log in again.' });
+          } else if (res.token) {
+            saveToken(res.token);
+            updateSocketToken(res.token);
+          }
+        }).catch(() => { /* transient offline error */ });
+      }
+    });
 
     socket.on('message:new', (msg) => emit('message:new', msg));
     socket.on('message:reaction', (payload) => emit('message:reaction', payload));

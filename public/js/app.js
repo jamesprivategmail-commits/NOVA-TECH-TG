@@ -1,10 +1,10 @@
 // app.js - boot + router
 import { api } from './api.js';
-import { state, loadToken, saveToken, clearSession, on, emit, saveCachedMe, saveCachedConversations } from './state.js';
+import { state, loadToken, saveToken, clearSession, on, off, emit, saveCachedMe, saveCachedConversations } from './state.js';
 import { $, avatar, toast, openSheet, closeSheet } from './ui.js';
-import { connectSocket, disconnectSocket, sendMessage } from './socket.js';
+import { connectSocket, disconnectSocket, sendMessage, updateSocketToken } from './socket.js';
 
-import { initAuth, showAuth, hideAuth, logout } from './auth.js';
+import { initAuth, showAuth, hideAuth, logout, forceLogout } from './auth.js';
 import { initChats, refreshConversations, showChatsLoading, showChatsError, renderMeHeader, exitArchiveMode, renderChats, loadFolders, renderFolderTabs } from './chats.js';
 import { initChat, openConversation, closeConversation, scrollToMessageDeep, isContactInfoOpen, closeContactInfo } from './chat.js';
 import { initStatus, loadStatuses } from './status.js';
@@ -454,12 +454,19 @@ function wireEvents() {
   on('wallpaper:changed', () => applyActiveWallpaper());
   on('auth:signed-in', () => onSignedIn());
   on('auth:logout', () => { disconnectSocket(); logout(); });
+  on('auth:expired', ({ message } = {}) => {
+    disconnectSocket();
+    forceLogout(message || 'Your session expired. Please log in again.');
+  });
   on('me:updated', (user) => {
-    renderMeHeader();
-    renderProfile(true);
+    if (user && user.id) {
+      applyUserProfileUpdate(user);
+    } else {
+      renderMeHeader();
+      renderProfile(true);
+      emit('conversations:changed');
+    }
     if (currentTab === 'settings') renderSettingsScreen(null);
-    emit('conversations:changed');
-    if (user && user.id) applyUserProfileUpdate(user);
   });
   on('user:profile-updated', applyUserProfileUpdate);
   on('data:refresh-conversations', () => loadConversations());
@@ -550,22 +557,30 @@ function wireConnectivity() {
 }
 
 let modulesInitialized = false;
+function safeInit(name, fn) {
+  try {
+    fn();
+  } catch (err) {
+    console.error(`Failed to initialize ${name}:`, err);
+  }
+}
+
 function ensureModulesInitialized() {
   if (modulesInitialized) return;
   modulesInitialized = true;
-  initChats();
-  initChat();
-  initStatus();
-  initDiscover();
-  initPosts();
-  initProfile();
-  initSettings();
-  initAdmin();
-  initNotifications();
-  initFriends();
-  initMessageRequests();
-  initCalls();
-  initAi();
+  safeInit('chats', initChats);
+  safeInit('chat', initChat);
+  safeInit('status', initStatus);
+  safeInit('discover', initDiscover);
+  safeInit('posts', initPosts);
+  safeInit('profile', initProfile);
+  safeInit('settings', initSettings);
+  safeInit('admin', initAdmin);
+  safeInit('notifications', initNotifications);
+  safeInit('friends', initFriends);
+  safeInit('messageRequests', initMessageRequests);
+  safeInit('calls', initCalls);
+  safeInit('ai', initAi);
 }
 
 async function boot() {
@@ -617,8 +632,32 @@ async function boot() {
   } catch (err) {
     if (state.sessionEpoch !== bootEpoch) return;
     // Only allow offline cached fallback on transient network/server errors
-    if (hadCachedMe && state.me) {
+    if (hadCachedMe && state.me && err?.status === 0) {
       await onSignedIn();
+      const revalidateOnOnline = async () => {
+        off('connectivity:online', revalidateOnOnline);
+        if (state.sessionEpoch !== bootEpoch) return;
+        try {
+          const check = await api.session({ retries: 0, timeout: 6000 });
+          if (state.sessionEpoch !== bootEpoch) return;
+          if (!check?.authenticated || !check?.user) {
+            disconnectSocket();
+            forceLogout('Your session expired. Please log in again.');
+            return;
+          }
+          if (check.token) {
+            saveToken(check.token);
+            updateSocketToken(check.token);
+          }
+          state.me = check.user;
+          saveCachedMe(check.user);
+          emit('me:updated', check.user);
+          emit('data:refresh-conversations');
+        } catch {
+          // still offline or transient error
+        }
+      };
+      on('connectivity:online', revalidateOnOnline);
     } else {
       clearSession();
       showAuth('login');
@@ -628,7 +667,7 @@ async function boot() {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js?v=19', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/sw.js?v=22', { updateViaCache: 'none' })
       .then((reg) => reg.update().catch(() => {}))
       .catch(() => { /* SW optional */ });
   });

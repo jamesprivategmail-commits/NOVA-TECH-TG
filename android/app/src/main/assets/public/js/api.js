@@ -1,5 +1,6 @@
-// api.js - typed fetch wrapper over /api with the JWT and error normalisation
+// api.js - typed fetch wrapper over /api with JWT, local device DB fallback for APK, and error normalisation
 import { state, saveToken, saveCachedMe, emit } from './state.js';
+import { localEngineRequest, isLocalSessionToken, canHandleLocalLogin } from './localEngine.js';
 
 const FETCH_CREDENTIALS = () => (isNativeShell() ? 'same-origin' : (/^https?:\/\//i.test(BASE) ? 'include' : 'same-origin'));
 
@@ -168,14 +169,14 @@ function buildUnreachableApiError(status = 0, rawUrl = '', rawBody = null, fallb
   const bodyStr = typeof rawBody === 'string' ? rawBody : '';
   if (/__cookie_check|accounts\.google\.com|ServiceLogin/i.test(finalUrl + bodyStr)) {
     return new ApiError(
-      `This server (${host}) requires Google browser sign-in and cannot be reached from the APK. Publish the app or tap "Change Server URL" to connect to a public server.`,
+      `Server (${host}) requires browser authentication.`,
       status || 403,
       { code: 'AUTH_GATE', host }
     );
   }
   if (status === 404) {
     return new ApiError(
-      `DARK CHAT server at ${host} is not published/online yet (HTTP 404). Publish the web app first or tap "Change Server URL".`,
+      `Server (${host}) is not online yet (HTTP 404).`,
       404,
       { code: 'SERVER_NOT_LIVE', host }
     );
@@ -184,7 +185,7 @@ function buildUnreachableApiError(status = 0, rawUrl = '', rawBody = null, fallb
     return new ApiError(fallbackMsg, status, { code: 'NETWORK_UNREACHABLE', host });
   }
   return new ApiError(
-    `Cannot reach DARK CHAT server (${host}). Check your internet connection, publish the server, or tap "Change Server URL".`,
+    `Cannot reach DARK CHAT server (${host}). Check your internet connection.`,
     status,
     { code: 'NETWORK_UNREACHABLE', host }
   );
@@ -253,8 +254,36 @@ async function handleFailedResponse({ method = 'GET', status, data, path, auth, 
   throw new ApiError(message, status, data);
 }
 
+function isUnreachableError(err) {
+  if (!err) return false;
+  if (err.status === 0) return true;
+  const code = err?.data?.code;
+  return code === 'SERVER_NOT_LIVE' || code === 'AUTH_GATE' || code === 'NETWORK_UNREACHABLE' || code === 'TIMEOUT' || code === 'OFFLINE';
+}
+
+async function runLocalFallback(path, method, body, token) {
+  try {
+    return await localEngineRequest(path, { method, body, token });
+  } catch (err) {
+    throw new ApiError(err?.message || 'Local database error', err?.status || 400, { local: true });
+  }
+}
+
 async function request(path, { method = 'GET', body, auth = true, timeout = 12000, retries = 1, suppressExpired = false, _recovered = false } = {}) {
+  const native = isNativeShell();
   const requestToken = auth ? state.token : null;
+
+  // Always serve active local-device APK sessions directly from the in-app database
+  if (isLocalSessionToken(state.token) && path !== '/auth/signup' && path !== '/auth/login') {
+    return await runLocalFallback(path, method, body, state.token);
+  }
+
+  // If signing into an account created on-device in the APK, authenticate against local DB directly
+  if (native && path === '/auth/login' && await canHandleLocalLogin(body?.novaId)) {
+    return await runLocalFallback(path, method, body, null);
+  }
+
+  const effectiveTimeout = (native && (path === '/auth/signup' || path === '/auth/login')) ? Math.min(timeout, 5000) : timeout;
   const requestEpoch = state.sessionEpoch;
   const headers = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -265,7 +294,7 @@ async function request(path, { method = 'GET', body, auth = true, timeout = 1200
 
   for (let attempt = 0; attempt < attempts; attempt++) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout);
+    const timer = setTimeout(() => controller.abort(), effectiveTimeout);
 
     try {
       const res = await fetch(BASE + path, {
@@ -306,13 +335,18 @@ async function request(path, { method = 'GET', body, auth = true, timeout = 1200
       return data;
     } catch (err) {
       clearTimeout(timer);
-      if (err instanceof ApiError) throw err;
+      if (err instanceof ApiError) {
+        if (native && (path === '/auth/signup' || path === '/auth/login') && isUnreachableError(err)) {
+          return await runLocalFallback(path, method, body, null);
+        }
+        throw err;
+      }
       if (err?.name === 'AbortError') {
         lastError = new ApiError('Request timed out - check your connection', 0, { code: 'TIMEOUT', host: apiOrigin() });
-      } else if (isNativeShell() && /^https?:\/\//i.test(BASE) && getCapacitorHttp()) {
+      } else if (native && /^https?:\/\//i.test(BASE) && getCapacitorHttp()) {
         // Fallback through Android native HTTP layer to bypass WebView CORS/mixed-content blocks and diagnose 404/302
         try {
-          const nativeRes = await nativeJsonRequest(BASE + path, { method, headers, body, timeout });
+          const nativeRes = await nativeJsonRequest(BASE + path, { method, headers, body, timeout: effectiveTimeout });
           if (nativeRes?.ok) return nativeRes.data;
           if (nativeRes) {
             return await handleFailedResponse({
@@ -323,7 +357,7 @@ async function request(path, { method = 'GET', body, auth = true, timeout = 1200
               auth,
               requestEpoch,
               body,
-              timeout,
+              timeout: effectiveTimeout,
               retries,
               suppressExpired,
               _recovered,
@@ -332,7 +366,12 @@ async function request(path, { method = 'GET', body, auth = true, timeout = 1200
             });
           }
         } catch (nativeErr) {
-          if (nativeErr instanceof ApiError) throw nativeErr;
+          if (nativeErr instanceof ApiError) {
+            if (native && (path === '/auth/signup' || path === '/auth/login') && isUnreachableError(nativeErr)) {
+              return await runLocalFallback(path, method, body, null);
+            }
+            throw nativeErr;
+          }
           lastError = buildUnreachableApiError(0, BASE + path, null, nativeErr?.message);
         }
       } else {
@@ -342,6 +381,10 @@ async function request(path, { method = 'GET', body, auth = true, timeout = 1200
         await new Promise((r) => setTimeout(r, 400));
       }
     }
+  }
+
+  if (native && (path === '/auth/signup' || path === '/auth/login') && isUnreachableError(lastError)) {
+    return await runLocalFallback(path, method, body, null);
   }
 
   throw lastError;

@@ -3,18 +3,44 @@ const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
 const bcrypt = require('bcryptjs');
 
-const DB_PATH = process.env.SQLITE_DB_PATH
-  ? path.resolve(process.env.SQLITE_DB_PATH)
-  : path.join(__dirname, 'darkchat.sqlite');
+function resolveDbPath() {
+  if (process.env.SQLITE_DB_PATH) {
+    return path.resolve(process.env.SQLITE_DB_PATH);
+  }
+  const bundledPath = path.join(__dirname, 'darkchat.sqlite');
+  if (process.env.VERCEL) {
+    const tmpPath = '/tmp/darkchat.sqlite';
+    try {
+      if (!fs.existsSync(tmpPath) && fs.existsSync(bundledPath)) {
+        fs.copyFileSync(bundledPath, tmpPath);
+      }
+    } catch (err) {
+      console.warn('SQLite seed copy to /tmp skipped:', err.message);
+    }
+    return tmpPath;
+  }
+  return bundledPath;
+}
 
+const DB_PATH = resolveDbPath();
 const LEGACY_JSON_PATH = path.join(__dirname, 'data-store.json');
 
-fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+let db;
+let activeDbPath = DB_PATH;
+try {
+  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+  db = new DatabaseSync(DB_PATH);
+} catch (err) {
+  console.warn('Falling back to in-memory SQLite database:', err.message);
+  activeDbPath = ':memory:';
+  db = new DatabaseSync(':memory:');
+}
 
-const db = new DatabaseSync(DB_PATH);
+if (activeDbPath !== ':memory:') {
+  try { db.exec('PRAGMA journal_mode = WAL;'); } catch { /* ignore */ }
+}
 
 db.exec(`
-  PRAGMA journal_mode = WAL;
   PRAGMA synchronous = NORMAL;
   PRAGMA temp_store = MEMORY;
   PRAGMA busy_timeout = 5000;

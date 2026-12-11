@@ -6,6 +6,10 @@ let socket = null;
 let connecting = null;
 
 export function connectSocket() {
+  if (typeof state.token === 'string' && state.token.startsWith('local.')) {
+    state.socketReady = false;
+    return Promise.resolve(null);
+  }
   if (socket) {
     if (state.token && socket.auth?.token !== state.token) {
       socket.auth = { token: state.token };

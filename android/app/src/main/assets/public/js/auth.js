@@ -1,78 +1,10 @@
 // auth.js - signup / login / session screens
-import { api, ApiError, isNativeShell, apiOrigin, setApiBaseOverride, probeServerHealth } from './api.js';
+import { api, ApiError } from './api.js';
 import { state, saveToken, saveCachedMe, clearSession, emit } from './state.js';
-import { $, toast, setBusy, icon, openSheet, closeSheet, escapeHtml } from './ui.js';
+import { $, toast, setBusy, icon } from './ui.js';
 import { openSupportHub } from './support.js';
 
 let els = {};
-
-function openServerUrlSheet() {
-  const current = apiOrigin() || '';
-  openSheet({
-    title: 'Server Connection',
-    body: `<div class="sheet-pad stack">
-      <div class="muted" style="font-size:13px;line-height:1.5">
-        Enter the live URL of your DARK CHAT server (for example, your published app URL or self-hosted server).
-      </div>
-      <label class="field">
-        <span class="field-label">Backend Server URL</span>
-        <input class="input" id="server-url-input" type="url" placeholder="https://your-darkchat-host" value="${escapeHtml(current)}">
-      </label>
-      <div id="server-url-feedback" class="auth-error hidden" style="margin:0"></div>
-    </div>`,
-    footer: `<div class="sheet-pad row" style="gap:8px">
-      <button type="button" class="btn btn-ghost" id="server-url-reset">Default</button>
-      <button type="button" class="btn btn-primary grow" id="server-url-save">Test &amp; Save</button>
-    </div>`,
-    onMount(sheet) {
-      const input = sheet.querySelector('#server-url-input');
-      const feedback = sheet.querySelector('#server-url-feedback');
-      const saveBtn = sheet.querySelector('#server-url-save');
-      const resetBtn = sheet.querySelector('#server-url-reset');
-
-      const showFeedback = (msg, ok = false) => {
-        feedback.textContent = msg || '';
-        feedback.classList.toggle('hidden', !msg);
-        feedback.style.background = ok ? 'rgba(16,185,129,0.12)' : '';
-        feedback.style.color = ok ? '#10b981' : '';
-        feedback.style.borderColor = ok ? 'rgba(16,185,129,0.35)' : '';
-      };
-
-      resetBtn?.addEventListener('click', () => {
-        setApiBaseOverride('');
-        if (input) input.value = apiOrigin() || '';
-        showFeedback('Restored default server URL.', true);
-      });
-
-      saveBtn?.addEventListener('click', async () => {
-        const raw = input?.value.trim() || '';
-        if (!raw) {
-          setApiBaseOverride('');
-          closeSheet();
-          toast(`Server reset to ${apiOrigin() || 'default'}`);
-          return;
-        }
-        setBusy(saveBtn, true, 'Testing...');
-        showFeedback('');
-        try {
-          const check = await probeServerHealth(raw);
-          if (!check.ok) {
-            showFeedback(check.error || 'Could not reach that server.', false);
-            return;
-          }
-          setApiBaseOverride(check.origin);
-          showError('');
-          closeSheet();
-          toast(`Connected to ${check.origin}`, 'success');
-        } finally {
-          setBusy(saveBtn, false);
-        }
-      });
-
-      input?.focus();
-    }
-  });
-}
 
 export function initAuth() {
   els = {
@@ -127,11 +59,6 @@ export function initAuth() {
       prefillAccountId: els.loginNovaId?.value.trim() || ''
     });
   });
-  const serverBtn = $('#auth-server-btn');
-  if (serverBtn && isNativeShell()) {
-    serverBtn.classList.remove('hidden');
-    serverBtn.addEventListener('click', openServerUrlSheet);
-  }
 }
 
 function reset2faStep() {

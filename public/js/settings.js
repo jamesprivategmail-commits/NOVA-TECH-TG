@@ -901,11 +901,27 @@ async function downloadBackup() {
   if (!state.token) { toast('Please log in first'); return; }
   toast('Preparing account backup...');
   try {
-    const res = await fetch(api.backupDataUrl(), {
-      headers: { Authorization: `Bearer ${state.token}` }
-    });
-    if (!res.ok) throw new Error(`Export failed (${res.status})`);
-    const blob = await res.blob();
+    let blob;
+    if (String(state.token).startsWith('local.')) {
+      const payload = {
+        exportedAt: new Date().toISOString(),
+        mode: 'on-device',
+        user: state.me,
+        conversations: state.conversations,
+        posts: state.posts,
+        statuses: state.statuses,
+        folders: state.folders,
+        reminders: state.reminders,
+        settings: state.settings
+      };
+      blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    } else {
+      const res = await fetch(api.backupDataUrl(), {
+        headers: { Authorization: `Bearer ${state.token}` }
+      });
+      if (!res.ok) throw new Error(`Export failed (${res.status})`);
+      blob = await res.blob();
+    }
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;

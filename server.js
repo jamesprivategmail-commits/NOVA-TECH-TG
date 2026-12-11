@@ -63,6 +63,21 @@ app.use(express.static(path.join(__dirname, 'public'), {
   }
 }));
 
+let bootInitPromise = null;
+function ensureBootInit() {
+  if (!bootInitPromise) {
+    bootInitPromise = ensureInit().catch((err) => {
+      console.error('Failed to initialize SQLite database on boot:', err);
+    });
+  }
+  return bootInitPromise;
+}
+
+app.use(async (req, res, next) => {
+  await ensureBootInit();
+  next();
+});
+
 // Firebase Storage route
 app.use('/api/storage', storageRoutes);
 app.use('/api/profile', profileRoutes);
@@ -106,28 +121,35 @@ app.get('*', (req, res) => {
 
 initSockets(io);
 
-// Initialize embedded SQLite store before accepting traffic
-ensureInit()
-  .then(() => {
-    server.listen(3000, '0.0.0.0', () => {
-      console.log('🚀 DARK CHAT running on http://0.0.0.0:3000 with embedded SQLite database');
-    });
-  })
-  .catch((err) => {
-    console.error('Failed to initialize SQLite database on boot:', err);
-    server.listen(3000, '0.0.0.0', () => {
-      console.log('🚀 DARK CHAT running on http://0.0.0.0:3000 (fallback start)');
-    });
-  });
+const PORT = Number(process.env.PORT || 3000);
 
-function gracefulShutdown(signal) {
-  try {
-    flushSave();
-    saveStoreSync();
-  } catch { /* ignore */ }
-  server.close(() => process.exit(0));
-  setTimeout(() => process.exit(0), 500);
+// On traditional servers / AI Studio / Railway / Docker, listen on PORT.
+// On Vercel Serverless, export the Express app handler directly.
+if (!process.env.VERCEL) {
+  ensureBootInit()
+    .then(() => {
+      server.listen(PORT, '0.0.0.0', () => {
+        console.log(`🚀 DARK CHAT running on http://0.0.0.0:${PORT} with embedded SQLite database`);
+      });
+    })
+    .catch((err) => {
+      console.error('Failed to initialize SQLite database on boot:', err);
+      server.listen(PORT, '0.0.0.0', () => {
+        console.log(`🚀 DARK CHAT running on http://0.0.0.0:${PORT} (fallback start)`);
+      });
+    });
+
+  function gracefulShutdown(signal) {
+    try {
+      flushSave();
+      saveStoreSync();
+    } catch { /* ignore */ }
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 500);
+  }
+
+  process.once('SIGINT', () => gracefulShutdown('SIGINT'));
+  process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));
 }
 
-process.once('SIGINT', () => gracefulShutdown('SIGINT'));
-process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));
+module.exports = app;

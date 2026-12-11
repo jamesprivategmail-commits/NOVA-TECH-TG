@@ -4,7 +4,7 @@
   "description": "DARK CHAT - real-time messaging platform (DMs, groups, channels)",
   "main": "server.js",
   "engines": {
-    "node": ">=22.5.0"
+    "node": "22.x"
   },
   "scripts": {
     "dev": "node server.js",

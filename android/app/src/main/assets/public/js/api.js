@@ -1,7 +1,7 @@
 // api.js - typed fetch wrapper over /api with the JWT and error normalisation
 import { state, saveToken, saveCachedMe, emit } from './state.js';
 
-const FETCH_CREDENTIALS = () => (/^https?:\/\//i.test(BASE) ? 'include' : 'same-origin');
+const FETCH_CREDENTIALS = () => (isNativeShell() ? 'same-origin' : (/^https?:\/\//i.test(BASE) ? 'include' : 'same-origin'));
 
 const DEAD_HOST_RE = /vercel\.app|ais-dev-si4qe2vjzzkc5btvtulch6|ais-(?:pre|dev)-jx2b63wizd345iali63cad/i;
 
@@ -44,10 +44,19 @@ function resolveApiBase() {
 
 let BASE = resolveApiBase();
 
+export function normalizeServerInput(url) {
+  let clean = String(url || '').trim().replace(/\/+$/, '');
+  if (!clean) return '';
+  if (!/^https?:\/\//i.test(clean)) {
+    const isLan = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(clean);
+    clean = `${isLan ? 'http://' : 'https://'}${clean}`;
+  }
+  return /\/api$/i.test(clean) ? clean : `${clean}/api`;
+}
+
 export function setApiBaseOverride(url) {
-  const clean = String(url || '').trim().replace(/\/$/, '');
-  if (clean && /^https?:\/\//i.test(clean)) {
-    const normalized = /\/api$/i.test(clean) ? clean : `${clean}/api`;
+  const normalized = normalizeServerInput(url);
+  if (normalized && /^https?:\/\//i.test(normalized)) {
     try { localStorage.setItem('apiBase', normalized); } catch { /* ignore */ }
     BASE = normalized;
   } else {
@@ -131,6 +140,119 @@ async function verifyOrRecoverSession(failedEpoch) {
   return sessionRecoveryPromise;
 }
 
+function parseNativePayload(raw) {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === 'object') return raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try { return JSON.parse(trimmed); } catch { return null; }
+  }
+  return null;
+}
+
+function getCapacitorHttp() {
+  try {
+    return (typeof window !== 'undefined' && window.Capacitor?.Plugins?.CapacitorHttp) || null;
+  } catch {
+    return null;
+  }
+}
+
+function buildUnreachableApiError(status = 0, rawUrl = '', rawBody = null, fallbackMsg = '') {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return new ApiError('No internet connection on this device.', 0, { code: 'OFFLINE' });
+  }
+  const host = apiOrigin() || BASE;
+  const finalUrl = String(rawUrl || '');
+  const bodyStr = typeof rawBody === 'string' ? rawBody : '';
+  if (/__cookie_check|accounts\.google\.com|ServiceLogin/i.test(finalUrl + bodyStr)) {
+    return new ApiError(
+      `This server (${host}) requires Google browser sign-in and cannot be reached from the APK. Publish the app or tap "Change Server URL" to connect to a public server.`,
+      status || 403,
+      { code: 'AUTH_GATE', host }
+    );
+  }
+  if (status === 404) {
+    return new ApiError(
+      `DARK CHAT server at ${host} is not published/online yet (HTTP 404). Publish the web app first or tap "Change Server URL".`,
+      404,
+      { code: 'SERVER_NOT_LIVE', host }
+    );
+  }
+  if (fallbackMsg && !/failed to fetch|load failed|networkerror/i.test(fallbackMsg)) {
+    return new ApiError(fallbackMsg, status, { code: 'NETWORK_UNREACHABLE', host });
+  }
+  return new ApiError(
+    `Cannot reach DARK CHAT server (${host}). Check your internet connection, publish the server, or tap "Change Server URL".`,
+    status,
+    { code: 'NETWORK_UNREACHABLE', host }
+  );
+}
+
+async function nativeJsonRequest(fullUrl, { method, headers, body, timeout }) {
+  const capHttp = getCapacitorHttp();
+  if (!capHttp || typeof capHttp.request !== 'function') return null;
+
+  const opts = {
+    url: fullUrl,
+    method,
+    headers,
+    connectTimeout: timeout,
+    readTimeout: timeout,
+    responseType: 'json'
+  };
+  if (body !== undefined) {
+    opts.data = body;
+  }
+
+  const res = await capHttp.request(opts);
+  const status = Number(res?.status || 0);
+  const data = parseNativePayload(res?.data);
+  const finalUrl = String(res?.url || fullUrl);
+  const rawText = typeof res?.data === 'string' ? res.data : '';
+
+  if (/__cookie_check|accounts\.google\.com|ServiceLogin/i.test(finalUrl + rawText)) {
+    throw buildUnreachableApiError(status || 403, finalUrl, rawText);
+  }
+  if (status >= 200 && status < 300) {
+    if (data !== null) return { ok: true, status, data };
+    if (/<!doctype|<html/i.test(rawText)) {
+      throw buildUnreachableApiError(status, finalUrl, rawText);
+    }
+    return { ok: true, status, data: null };
+  }
+  if (status === 404 && !data?.error) {
+    throw buildUnreachableApiError(404, finalUrl, rawText);
+  }
+  return { ok: false, status, data, rawText, finalUrl };
+}
+
+async function handleFailedResponse({ method = 'GET', status, data, path, auth, requestEpoch, body, timeout, retries, suppressExpired, _recovered, finalUrl, rawText }) {
+  if (status === 404 && !data?.error && /<!doctype|<html/i.test(rawText || '')) {
+    throw buildUnreachableApiError(404, finalUrl, rawText);
+  }
+  const message = (data && data.error) || `Request failed (${status})`;
+  const isCurrentEpoch = requestEpoch === state.sessionEpoch;
+  const outsideLoginGrace = !state.lastLoginAt || (Date.now() - state.lastLoginAt > 8000);
+  const isAuthError = status === 401 && auth && isCurrentEpoch && outsideLoginGrace;
+
+  if (isAuthError && !suppressExpired && path !== '/auth/session') {
+    if (!_recovered) {
+      const recovered = await verifyOrRecoverSession(requestEpoch);
+      if (recovered === true) {
+        return request(path, { method, body, auth, timeout, retries, suppressExpired, _recovered: true });
+      }
+      if (recovered === false && requestEpoch === state.sessionEpoch) {
+        emit('auth:expired', {});
+      }
+    } else {
+      emit('auth:expired', {});
+    }
+  }
+  throw new ApiError(message, status, data);
+}
+
 async function request(path, { method = 'GET', body, auth = true, timeout = 12000, retries = 1, suppressExpired = false, _recovered = false } = {}) {
   const requestToken = auth ? state.token : null;
   const requestEpoch = state.sessionEpoch;
@@ -162,34 +284,59 @@ async function request(path, { method = 'GET', body, auth = true, timeout = 1200
       }
 
       if (!res.ok) {
-        const message = (data && data.error) || `Request failed (${res.status})`;
-        const isCurrentEpoch = requestEpoch === state.sessionEpoch;
-        const outsideLoginGrace = !state.lastLoginAt || (Date.now() - state.lastLoginAt > 8000);
-        const isAuthError = res.status === 401 && auth && isCurrentEpoch && outsideLoginGrace;
-
-        if (isAuthError && !suppressExpired && path !== '/auth/session') {
-          if (!_recovered) {
-            const recovered = await verifyOrRecoverSession(requestEpoch);
-            if (recovered === true) {
-              return request(path, { method, body, auth, timeout, retries, suppressExpired, _recovered: true });
-            }
-            if (recovered === false && requestEpoch === state.sessionEpoch) {
-              emit('auth:expired', {});
-            }
-          } else {
-            emit('auth:expired', {});
-          }
-        }
-        throw new ApiError(message, res.status, data);
+        return await handleFailedResponse({
+          method,
+          status: res.status,
+          data,
+          path,
+          auth,
+          requestEpoch,
+          body,
+          timeout,
+          retries,
+          suppressExpired,
+          _recovered,
+          finalUrl: res.url,
+          rawText: text
+        });
+      }
+      if (text && data === null && /<!doctype|<html/i.test(text)) {
+        throw buildUnreachableApiError(res.status, res.url, text);
       }
       return data;
     } catch (err) {
       clearTimeout(timer);
       if (err instanceof ApiError) throw err;
-      if (err.name === 'AbortError') {
-        lastError = new ApiError('Request timed out - check your connection', 0, null);
+      if (err?.name === 'AbortError') {
+        lastError = new ApiError('Request timed out - check your connection', 0, { code: 'TIMEOUT', host: apiOrigin() });
+      } else if (isNativeShell() && /^https?:\/\//i.test(BASE) && getCapacitorHttp()) {
+        // Fallback through Android native HTTP layer to bypass WebView CORS/mixed-content blocks and diagnose 404/302
+        try {
+          const nativeRes = await nativeJsonRequest(BASE + path, { method, headers, body, timeout });
+          if (nativeRes?.ok) return nativeRes.data;
+          if (nativeRes) {
+            return await handleFailedResponse({
+              method,
+              status: nativeRes.status,
+              data: nativeRes.data,
+              path,
+              auth,
+              requestEpoch,
+              body,
+              timeout,
+              retries,
+              suppressExpired,
+              _recovered,
+              finalUrl: nativeRes.finalUrl,
+              rawText: nativeRes.rawText
+            });
+          }
+        } catch (nativeErr) {
+          if (nativeErr instanceof ApiError) throw nativeErr;
+          lastError = buildUnreachableApiError(0, BASE + path, null, nativeErr?.message);
+        }
       } else {
-        lastError = new ApiError(err.message || 'Network error - check your connection', 0, null);
+        lastError = buildUnreachableApiError(0, BASE + path, null, err?.message);
       }
       if (attempt < attempts - 1) {
         await new Promise((r) => setTimeout(r, 400));
@@ -198,6 +345,51 @@ async function request(path, { method = 'GET', body, auth = true, timeout = 1200
   }
 
   throw lastError;
+}
+
+export async function probeServerHealth(targetUrl) {
+  const normalized = normalizeServerInput(targetUrl);
+  if (!normalized || !/^https?:\/\//i.test(normalized)) {
+    return { ok: false, status: 0, origin: '', error: 'Enter a valid http:// or https:// server URL.' };
+  }
+  const healthUrl = `${normalized}/health`;
+  const origin = normalized.replace(/\/api\/?$/, '');
+  const headers = { Accept: 'application/json' };
+  const capHttp = isNativeShell() ? getCapacitorHttp() : null;
+
+  try {
+    if (capHttp && typeof capHttp.request === 'function') {
+      const res = await capHttp.request({ url: healthUrl, method: 'GET', headers, connectTimeout: 8000, readTimeout: 8000, responseType: 'json' });
+      const data = parseNativePayload(res?.data);
+      const rawText = typeof res?.data === 'string' ? res.data : '';
+      const finalUrl = String(res?.url || healthUrl);
+      if (/__cookie_check|accounts\.google\.com|ServiceLogin/i.test(finalUrl + rawText)) {
+        return { ok: false, status: res?.status || 403, origin, error: 'URL requires Google browser login (not a public APK API).' };
+      }
+      if (res?.status >= 200 && res?.status < 300 && data?.ok) {
+        return { ok: true, status: res.status, origin, data };
+      }
+      return {
+        ok: false,
+        status: Number(res?.status || 0),
+        origin,
+        error: res?.status === 404
+          ? 'Server returned HTTP 404 (not published yet).'
+          : `Unexpected server response (HTTP ${res?.status || 0}).`
+      };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const res = await fetch(healthUrl, { method: 'GET', headers, credentials: 'same-origin', signal: controller.signal });
+    clearTimeout(timer);
+    let data = null;
+    try { data = await res.json(); } catch { /* ignore */ }
+    if (res.ok && data?.ok) return { ok: true, status: res.status, origin, data };
+    return { ok: false, status: res.status, origin, error: `Server returned HTTP ${res.status}.` };
+  } catch (err) {
+    return { ok: false, status: 0, origin, error: err?.message || `Could not reach ${origin}.` };
+  }
 }
 
 export const api = {

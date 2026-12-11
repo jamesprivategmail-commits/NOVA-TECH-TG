@@ -39,13 +39,20 @@ process.on('unhandledRejection', (reason, promise) => {
 const app = express();
 app.set('trust proxy', 1);
 const server = http.createServer(app);
+const corsOptions = {
+  origin: true,
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-Requested-With']
+};
 const io = new Server(server, {
-  cors: { origin: true, credentials: true },
+  cors: { origin: true, credentials: true, methods: ['GET', 'POST'] },
   maxHttpBufferSize: 1e8 // 100MB for media files
 });
 app.set('io', io);
 
-app.use(cors({ origin: true, credentials: true }));
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 app.use(express.json({ limit: '100mb' }));
 app.use(express.urlencoded({ extended: true, limit: '100mb' }));
 app.use(express.static(path.join(__dirname, 'public'), {

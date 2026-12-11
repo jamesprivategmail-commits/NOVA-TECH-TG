@@ -9,6 +9,7 @@ const {
   getActiveCallForConversation,
   getActiveGroupCall,
   getCallHistory,
+  getAllCallsForUser,
   getConversationById,
   getUserById
 } = require('../db/firebase');
@@ -16,6 +17,21 @@ const { requireAuth } = require('../middleware/auth');
 
 const router = express.Router();
 router.use(requireAuth);
+
+function emitCallLogAndHistory(io, conv, updated) {
+  if (!io || !updated) return;
+  if (updated._callLogMessage) {
+    io.to(`conv:${updated.conversation_id}`).emit('message:new', updated._callLogMessage);
+  }
+  if (['declined', 'ended', 'missed', 'busy', 'cancelled'].includes(updated.state)) {
+    const members = new Set([...(conv?.member_ids || []).map(String)]);
+    if (updated.initiator_id) members.add(String(updated.initiator_id));
+    if (updated.target_user_id) members.add(String(updated.target_user_id));
+    for (const uid of members) {
+      io.to(`user:${uid}`).emit('call:history-updated', { call: updated });
+    }
+  }
+}
 
 const BASE_ICE_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -50,6 +66,17 @@ router.get('/active/:conversationId', async (req, res) => {
   } catch (err) {
     console.error('Active call error:', err);
     res.status(500).json({ error: 'Failed to get active call' });
+  }
+});
+
+// GET /api/calls/history - all calls across all conversations for the authenticated user
+router.get('/history', async (req, res) => {
+  try {
+    const calls = await getAllCallsForUser(req.user.id, 150);
+    res.json({ calls });
+  } catch (err) {
+    console.error('All call history error:', err);
+    res.status(500).json({ error: 'Failed to load call history' });
   }
 });
 
@@ -160,7 +187,9 @@ router.post('/:id/leave', async (req, res) => {
   try {
     const call = await getCallSession(req.params.id);
     if (!call) return res.status(404).json({ error: 'Call not found' });
+    const conv = await getConversationById(call.conversation_id).catch(() => null);
     const updated = await leaveCallParticipant(call.id, req.user.id);
+    emitCallLogAndHistory(req.app.get('io'), conv, updated);
     res.json({ call: updated });
   } catch (err) {
     console.error('Leave call error:', err);
@@ -178,12 +207,13 @@ router.patch('/:id', async (req, res) => {
       return res.status(403).json({ error: 'Not a member of this call' });
     }
 
-    const allowed = ['ringing', 'accepted', 'declined', 'ended', 'missed', 'busy', 'reconnecting', 'ongoing'];
+    const allowed = ['ringing', 'accepted', 'declined', 'ended', 'missed', 'busy', 'cancelled', 'reconnecting', 'ongoing'];
     if (!allowed.includes(req.body.state)) {
       return res.status(400).json({ error: 'Invalid call state' });
     }
 
     const updated = await updateCallSessionState(req.params.id, req.body.state);
+    emitCallLogAndHistory(req.app.get('io'), conv, updated);
     res.json({ call: updated });
   } catch (err) {
     console.error('Update call error:', err);

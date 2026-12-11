@@ -78,6 +78,7 @@ export function connectSocket() {
     socket.on('call:group:media-state', (payload) => emit('call:group:media-state', payload));
     socket.on('call:group:ended', (payload) => emit('call:group:ended', payload));
     socket.on('call:group:active-updated', (payload) => emit('call:group:active-updated', payload));
+    socket.on('call:history-updated', (payload) => emit('call:history-updated', payload));
     socket.on('status:feed-updated', () => emit('status:refresh'));
     socket.on('friend:request', (payload) => emit('friend:request', payload));
     socket.on('friend:accepted', (payload) => emit('friend:accepted', payload));

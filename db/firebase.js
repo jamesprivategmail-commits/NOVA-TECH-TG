@@ -1147,6 +1147,26 @@ async function createMessage(convId, msgData) {
   const derivedMediaType = msgData.mediaType || msgData.media_type
     || (normalizedCode ? 'code' : (normalizedLocation ? 'location' : (normalizedContact ? 'contact' : null)));
 
+  const isSystemCall = Boolean(msgData.systemGenerated === true && derivedMediaType === 'call' && msgData.callLog && typeof msgData.callLog === 'object');
+  const normalizedCallLog = isSystemCall
+    ? {
+        call_id: msgData.callLog.call_id ? String(msgData.callLog.call_id) : null,
+        kind: msgData.callLog.kind === 'video' ? 'video' : 'voice',
+        state: String(msgData.callLog.state || 'ended'),
+        initiator_id: msgData.callLog.initiator_id ? String(msgData.callLog.initiator_id) : null,
+        target_user_id: msgData.callLog.target_user_id ? String(msgData.callLog.target_user_id) : null,
+        is_group: Boolean(msgData.callLog.is_group),
+        started_at: msgData.callLog.started_at || null,
+        answered_at: msgData.callLog.answered_at || null,
+        ended_at: msgData.callLog.ended_at || null,
+        duration_seconds: (msgData.callLog.answered && msgData.callLog.duration_seconds != null && Number.isFinite(Number(msgData.callLog.duration_seconds)) && Number(msgData.callLog.duration_seconds) >= 0)
+          ? Math.round(Number(msgData.callLog.duration_seconds))
+          : null,
+        answered: Boolean(msgData.callLog.answered),
+        system_generated: true
+      }
+    : null;
+
   const message = {
     id,
     conversation_id: String(convId),
@@ -1162,6 +1182,8 @@ async function createMessage(convId, msgData) {
     code_snippet: normalizedCode,
     location: normalizedLocation,
     shared_contact: normalizedContact,
+    call_log: normalizedCallLog,
+    system_generated: isSystemCall,
     waveform: Array.isArray(msgData.waveform) ? msgData.waveform.slice(0, 40) : null,
     reply_to_id: msgData.replyToId || msgData.reply_to_id || null,
     status_reply: msgData.statusReply || msgData.status_reply || null,
@@ -1195,6 +1217,20 @@ async function createMessage(convId, msgData) {
   let preview = message.content;
   if (message.view_once) {
     preview = '👁️ View once message';
+  } else if (message.media_type === 'call' && normalizedCallLog) {
+    const mode = normalizedCallLog.kind === 'video' ? 'Video call' : 'Voice call';
+    if (normalizedCallLog.state === 'missed') preview = `Missed ${mode.toLowerCase()}`;
+    else if (normalizedCallLog.state === 'declined') preview = `Declined ${mode.toLowerCase()}`;
+    else if (normalizedCallLog.state === 'cancelled') preview = `Cancelled ${mode.toLowerCase()}`;
+    else if (normalizedCallLog.state === 'busy') preview = `Busy · ${mode}`;
+    else if (normalizedCallLog.answered && normalizedCallLog.duration_seconds != null) {
+      const secs = normalizedCallLog.duration_seconds;
+      const mins = Math.floor(secs / 60);
+      const rem = secs % 60;
+      preview = `${mode} · ${mins}:${String(rem).padStart(2, '0')}`;
+    } else {
+      preview = mode;
+    }
   } else if (!preview) {
     if (message.media_type === 'sticker') preview = 'Sticker';
     else if (message.media_type === 'image') preview = '📷 Photo';
@@ -2432,7 +2468,10 @@ async function createCallSession({ id, conversationId, initiatorId, targetUserId
     participants: Array.isArray(participants) && participants.length ? participants : [{ userId: String(initiatorId), joinedAt: now }],
     state: 'ringing',
     started_at: now,
-    ended_at: null
+    answered_at: null,
+    ended_at: null,
+    duration_seconds: null,
+    logged_to_chat: false
   };
   cacheStore.addCallSession(call);
   await ensureInit();
@@ -2464,10 +2503,48 @@ async function getCallSession(callId) {
 }
 
 async function updateCallSessionState(callId, state, extraUpdates = {}) {
-  const updates = { state, ...extraUpdates };
-  if (['declined', 'ended', 'missed', 'busy'].includes(state)) {
-    updates.ended_at = new Date().toISOString();
+  const existing = await getCallSession(callId);
+  if (!existing) return null;
+
+  const TERMINAL = ['declined', 'ended', 'missed', 'busy', 'cancelled'];
+  if (existing.ended_at && TERMINAL.includes(existing.state) && TERMINAL.includes(state)) {
+    return existing;
   }
+
+  const now = new Date().toISOString();
+  let finalState = state;
+  if (state === 'ended' && !existing.is_group && !existing.answered_at) {
+    finalState = 'cancelled';
+  }
+
+  const updates = { state: finalState, ...extraUpdates };
+  if (['accepted', 'ongoing'].includes(finalState) && !existing.answered_at && !updates.answered_at) {
+    if (!existing.is_group) {
+      updates.answered_at = now;
+    } else {
+      const nextParticipants = Array.isArray(updates.participants) ? updates.participants : (existing.participants || []);
+      if (nextParticipants.length > 1) {
+        updates.answered_at = now;
+      }
+    }
+  }
+
+  const wasLoggedToChat = Boolean(existing.logged_to_chat);
+
+  if (TERMINAL.includes(finalState)) {
+    const endedAt = existing.ended_at || updates.ended_at || now;
+    const answeredAt = updates.answered_at || existing.answered_at || null;
+    updates.ended_at = endedAt;
+    if (finalState === 'ended' && answeredAt) {
+      updates.duration_seconds = Math.max(0, Math.round((new Date(endedAt).getTime() - new Date(answeredAt).getTime()) / 1000));
+    } else {
+      updates.duration_seconds = null;
+    }
+    if (!wasLoggedToChat) {
+      updates.logged_to_chat = true;
+    }
+  }
+
   const updated = cacheStore.updateCallSession(callId, updates);
   await ensureInit();
   if (canUseFirestore()) {
@@ -2476,40 +2553,42 @@ async function updateCallSessionState(callId, state, extraUpdates = {}) {
     });
   }
 
-  // If the call reached a terminal state, log a message in the conversation
-  if (['declined', 'ended', 'missed', 'busy'].includes(state) && updated && !updated.logged_to_chat) {
-    updated.logged_to_chat = true;
-    cacheStore.updateCallSession(callId, { logged_to_chat: true });
-
-    let durationText = '';
-    if (state === 'ended' && updated.started_at && updated.ended_at) {
-      const ms = Math.max(0, new Date(updated.ended_at).getTime() - new Date(updated.started_at).getTime());
-      const totalSec = Math.floor(ms / 1000);
-      const mins = Math.floor(totalSec / 60);
-      const secs = totalSec % 60;
-      durationText = mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
-    }
-
-    const isVideo = updated.kind === 'video';
-    const isGroup = updated.is_group;
-    let label = '';
-    if (state === 'missed') {
-      label = isVideo ? '🎥 Missed video call' : '📞 Missed voice call';
-    } else if (state === 'declined') {
-      label = isVideo ? '🎥 Declined video call' : '📞 Declined voice call';
-    } else if (state === 'busy') {
-      label = isVideo ? '🎥 Busy video call' : '📞 Busy voice call';
-    } else {
-      const mode = isVideo ? 'Video call' : 'Voice call';
-      const dur = durationText ? ` · ${durationText}` : '';
-      label = isGroup ? `📞 Group ${mode.toLowerCase()} ended${dur}` : `📞 ${mode}${dur}`;
-    }
-
+  // If the call reached a terminal state, log a structured system call event in the conversation
+  if (TERMINAL.includes(finalState) && updated && !wasLoggedToChat) {
+    const isAnswered = Boolean(updated.answered_at && finalState === 'ended');
     try {
-      await createMessage(updated.conversation_id, {
+      const createdMsg = await createMessage(updated.conversation_id, {
         senderId: updated.initiator_id,
-        content: label,
-        mediaType: 'call'
+        content: null,
+        mediaType: 'call',
+        systemGenerated: true,
+        callLog: {
+          call_id: updated.id,
+          kind: updated.kind === 'video' ? 'video' : 'voice',
+          state: finalState,
+          initiator_id: updated.initiator_id,
+          target_user_id: updated.target_user_id || null,
+          is_group: Boolean(updated.is_group),
+          started_at: updated.started_at,
+          answered_at: updated.answered_at || null,
+          ended_at: updated.ended_at,
+          duration_seconds: isAnswered ? (updated.duration_seconds ?? 0) : null,
+          answered: isAnswered,
+          system_generated: true
+        }
+      });
+      const initiatorUser = await getUserById(updated.initiator_id).catch(() => null);
+      const enrichedMsg = {
+        ...createdMsg,
+        display_name: initiatorUser?.display_name || 'System',
+        avatar_color: initiatorUser?.avatar_color || '#0A84FF',
+        avatar_url: initiatorUser?.avatar_url || null,
+        is_verified: Boolean(initiatorUser?.is_verified)
+      };
+      Object.defineProperty(updated, '_callLogMessage', {
+        value: enrichedMsg,
+        enumerable: false,
+        configurable: true
       });
     } catch {
       // ignore
@@ -2620,6 +2699,95 @@ async function getCallHistory(conversationId) {
   const calls = cacheStore.getCallHistory(conversationId);
   calls.sort((a, b) => new Date(b.started_at).getTime() - new Date(a.started_at).getTime());
   return calls.slice(0, 50);
+}
+
+async function getAllCallsForUser(userId, limitCount = 150) {
+  const uid = String(userId);
+  const convs = await getConversationsForUser(uid);
+  const convMap = new Map(convs.map(c => [String(c.id), c]));
+
+  if (canUseFirestore()) {
+    await Promise.allSettled(
+      convs
+        .filter(c => c.type === 'dm' || c.type === 'group')
+        .slice(0, 30)
+        .map(c => getCallHistory(c.id))
+    );
+  }
+
+  const rawCalls = cacheStore.getAllCalls().filter(c => (
+    String(c.initiator_id) === uid
+    || String(c.target_user_id || '') === uid
+    || convMap.has(String(c.conversation_id))
+    || (Array.isArray(c.participants) && c.participants.some(p => String(p.userId) === uid))
+  ));
+
+  const seen = new Set();
+  const deduped = [];
+  for (const c of rawCalls) {
+    if (!c?.id || seen.has(c.id)) continue;
+    seen.add(c.id);
+    deduped.push(c);
+  }
+
+  deduped.sort((a, b) => new Date(b.started_at || b.ended_at || 0).getTime() - new Date(a.started_at || a.ended_at || 0).getTime());
+  const sliced = deduped.slice(0, limitCount);
+
+  const missingUserIds = [];
+  for (const c of sliced) {
+    if (!convMap.has(String(c.conversation_id))) {
+      const peerId = String(c.initiator_id) === uid ? c.target_user_id : c.initiator_id;
+      if (peerId) missingUserIds.push(peerId);
+    }
+  }
+  const extraUsers = await getUsersByIds(missingUserIds);
+
+  return sliced.map((call) => {
+    const conv = convMap.get(String(call.conversation_id));
+    if (conv) {
+      return {
+        ...call,
+        conversation: {
+          id: conv.id,
+          type: conv.type,
+          name: conv.name || conv.other_user?.display_name || 'Conversation',
+          avatar_url: conv.other_user?.avatar_url || conv.avatar_url || null,
+          avatar_color: conv.other_user?.avatar_color || conv.avatar_color || '#0A84FF',
+          is_verified: Boolean(conv.other_user?.is_verified || conv.is_verified),
+          other_user: conv.other_user ? {
+            id: conv.other_user.id,
+            nova_id: conv.other_user.nova_id || null,
+            display_name: conv.other_user.display_name,
+            avatar_url: conv.other_user.avatar_url || null,
+            avatar_color: conv.other_user.avatar_color || '#0A84FF',
+            is_verified: Boolean(conv.other_user.is_verified)
+          } : null
+        }
+      };
+    }
+
+    const peerId = String(call.initiator_id) === uid ? call.target_user_id : call.initiator_id;
+    const peer = peerId ? extraUsers.get(String(peerId)) : null;
+    return {
+      ...call,
+      conversation: {
+        id: call.conversation_id,
+        type: call.is_group ? 'group' : 'dm',
+        name: peer?.display_name || 'Conversation',
+        avatar_url: peer?.avatar_url || null,
+        avatar_color: peer?.avatar_color || '#0A84FF',
+        is_verified: Boolean(peer?.is_verified),
+        other_user: peer ? {
+          id: peer.id,
+          nova_id: peer.nova_id || null,
+          display_name: peer.display_name,
+          avatar_url: peer.avatar_url || null,
+          avatar_color: peer.avatar_color || '#0A84FF',
+          is_verified: Boolean(peer.is_verified)
+        } : null
+      }
+    };
+  });
 }
 
 // ---------------- FRIENDS, REQUESTS, STATUS PRIVACY & MESSAGE REQUESTS ----------------
@@ -4116,5 +4284,6 @@ module.exports = {
   leaveCallParticipant,
   getActiveCallForConversation,
   getActiveGroupCall,
-  getCallHistory
+  getCallHistory,
+  getAllCallsForUser
 };

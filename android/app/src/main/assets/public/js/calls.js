@@ -8,7 +8,7 @@ import {
 } from './socket.js';
 import {
   $, avatar, icon, escapeHtml, toast, confirmSheet, openSheet, closeSheet,
-  conversationTitle, conversationAvatarUser, timeAgo, skeletonList, setBusy
+  conversationTitle, conversationAvatarUser, formatTime, dayLabel, skeletonList, setBusy
 } from './ui.js';
 
 const ICE_SERVERS = [
@@ -164,6 +164,7 @@ export function initCalls() {
     peerName: $('#call-peer-name'),
     participantsCount: $('#call-participants-count'),
     mode: $('#call-mode'),
+    topTimer: $('#call-top-timer'),
     avatar: $('#call-avatar'),
     name: $('#call-name'),
     stateText: $('#call-state'),
@@ -228,14 +229,32 @@ export function initCalls() {
   on('call:group:media-state', onGroupMediaState);
   on('call:group:ended', onGroupEnded);
 
+  // Real-time call history sync
+  on('call:history-updated', () => loadCallsHistory({ force: true, silent: true }));
+  on('message:new', (msg) => {
+    if (msg?.media_type === 'call') {
+      loadCallsHistory({ force: true, silent: true });
+    }
+  });
+
   // Calls screen & Keypad wiring
   $('#calls-search')?.addEventListener('input', () => renderCallsScreen());
   $('#calls-refresh-btn')?.addEventListener('click', () => loadCallsHistory({ force: true }));
-  $('#calls-keypad-top-btn')?.addEventListener('click', () => openKeypadSheet());
   $('#calls-keypad-fab')?.addEventListener('click', () => openKeypadSheet());
   $('#calls-new-fab')?.addEventListener('click', () => openNewCallSheet());
   on('calls:keypad', () => openKeypadSheet());
   on('calls:group-picker', () => openNewCallSheet({ groupsOnly: true }));
+}
+
+function setControlVisible(btn, visible) {
+  if (!btn) return;
+  btn.hidden = !visible;
+  btn.classList.toggle('hidden', !visible);
+  const wrap = btn.closest('.call-control-item');
+  if (wrap) {
+    wrap.hidden = !visible;
+    wrap.classList.toggle('hidden', !visible);
+  }
 }
 
 // ----------------------------------------------------
@@ -307,10 +326,12 @@ async function startDmCallSession(conversation, kind) {
       outputDeviceId: null,
       cameraOff: kind !== 'video',
       facingMode: 'user',
+      answeredAt: null,
+      remoteVideoActive: false,
       state: 'ringing'
     };
 
-    showCallUi(conversation, target, kind, 'Ringing...', 'outgoing');
+    showCallUi(conversation, target, kind, 'Calling...', 'outgoing');
     playRingback();
 
     // 40 second ringing timeout for unanswered calls
@@ -323,11 +344,15 @@ async function startDmCallSession(conversation, kind) {
     }, 40000);
 
     await setup1to1Peer();
+    if (!session || session.ending) return;
     const offer = await session.pc.createOffer();
     await session.pc.setLocalDescription(offer);
 
     inviteCall(target.id, call);
     signalCall(target.id, call.id, { type: 'offer', sdp: session.pc.localDescription });
+    if (session && session.state === 'ringing' && els.stateText) {
+      els.stateText.textContent = 'Ringing...';
+    }
   } catch (err) {
     stopAudioTones();
     toast(err.message || 'Could not start call');
@@ -335,7 +360,7 @@ async function startDmCallSession(conversation, kind) {
   }
 }
 
-async function onIncoming({ call, fromUserId }) {
+async function onIncoming({ call, fromUserId, caller }) {
   if (session) {
     stateCall(fromUserId, call.id, 'busy');
     return;
@@ -352,8 +377,29 @@ async function onIncoming({ call, fromUserId }) {
     return;
   }
 
-  const conv = state.conversations.find((c) => c.id === call.conversation_id);
-  const peer = conv?.other_user || { id: fromUserId, display_name: 'Incoming call' };
+  const conv = state.conversations.find((c) => String(c.id) === String(call.conversation_id));
+  const peer = conv?.other_user
+    ? { ...(caller || {}), ...conv.other_user }
+    : (caller || { id: fromUserId, display_name: 'Incoming call' });
+  const effectiveConv = conv || {
+    id: call.conversation_id,
+    type: 'dm',
+    name: peer.display_name || 'Incoming call',
+    other_user: peer
+  };
+
+  if (!conv) {
+    api.conversations().then((res) => {
+      if (res?.conversations) {
+        state.conversations = res.conversations;
+        saveCachedConversations(state.conversations);
+        const found = state.conversations.find((c) => String(c.id) === String(call.conversation_id));
+        if (found && session && session.call?.id === call.id) {
+          session.conversation = found;
+        }
+      }
+    }).catch(() => {});
+  }
 
   if (pref('callNotifications', true)) {
     toast(`${peer.display_name || 'Someone'} is calling…`);
@@ -362,7 +408,7 @@ async function onIncoming({ call, fromUserId }) {
 
   session = {
     isGroup: false,
-    conversation: conv,
+    conversation: effectiveConv,
     call,
     kind: call.kind,
     targetUserId: fromUserId,
@@ -377,10 +423,18 @@ async function onIncoming({ call, fromUserId }) {
     outputDeviceId: null,
     cameraOff: call.kind !== 'video',
     facingMode: 'user',
+    answeredAt: null,
+    remoteVideoActive: false,
     state: 'ringing'
   };
 
-  showCallUi(conv || { name: peer.display_name }, peer, call.kind, 'Incoming call', 'incoming');
+  showCallUi(
+    effectiveConv,
+    peer,
+    call.kind,
+    kind === 'video' ? 'Incoming video call' : 'Incoming voice call',
+    'incoming'
+  );
 }
 
 async function acceptIncoming() {
@@ -394,15 +448,18 @@ async function acceptIncoming() {
   }
 
   try {
-    await setup1to1Peer();
-    stateCall(session.targetUserId, session.call.id, 'accepted');
-    api.updateCall(session.call.id, 'accepted').catch(() => {});
-    session.state = 'connected';
-    playConnectChime();
-
     els.incoming.hidden = true;
     els.controls.hidden = false;
-    els.stateText.textContent = 'Connected';
+    els.stateText.textContent = 'Connecting...';
+
+    await setup1to1Peer();
+    if (!session || session.ending) return;
+
+    session.answeredAt = Date.now();
+    session.state = 'connected';
+    stateCall(session.targetUserId, session.call.id, 'accepted');
+    api.updateCall(session.call.id, 'accepted').catch(() => {});
+    playConnectChime();
     startCallTimer();
   } catch (err) {
     toast('Could not start media: ' + (err.message || err));
@@ -450,8 +507,13 @@ async function setup1to1Peer() {
     if (session.kind === 'video') {
       els.localVideo.srcObject = session.localStream;
       els.localVideo.classList.remove('hidden');
-      els.flip?.classList.remove('hidden');
+      els.localVideo.classList.toggle('is-mirrored', (session.facingMode || 'user') === 'user');
+      setControlVisible(els.camera, true);
+      setControlVisible(els.flip, true);
       session.cameraOff = false;
+    } else {
+      setControlVisible(els.camera, false);
+      setControlVisible(els.flip, false);
     }
     // Monitor local speaking energy
     setupAudioEnergyMonitoring(session.localStream, (speaking) => {
@@ -460,10 +522,28 @@ async function setup1to1Peer() {
   }
 
   pc.ontrack = (event) => {
-    event.streams[0]?.getTracks().forEach((t) => session.remoteStream.addTrack(t));
+    event.streams[0]?.getTracks().forEach((t) => {
+      if (!session.remoteStream.getTracks().some((existing) => existing.id === t.id)) {
+        session.remoteStream.addTrack(t);
+      }
+    });
     if (session.kind === 'video') {
       els.remoteVideo.srcObject = session.remoteStream;
-      els.remoteVideo.classList.remove('hidden');
+      const revealRemoteVideo = () => {
+        if (!session || session.isGroup || session.kind !== 'video') return;
+        const hasVideo = session.remoteStream?.getVideoTracks().some((t) => t.readyState === 'live');
+        if (hasVideo) {
+          session.remoteVideoActive = true;
+          els.remoteVideo.classList.remove('hidden');
+          els.stage?.classList.add('has-remote-video');
+          els.center?.classList.add('hidden');
+        }
+      };
+      els.remoteVideo.onloadedmetadata = revealRemoteVideo;
+      els.remoteVideo.onplaying = revealRemoteVideo;
+      if (session.remoteStream.getVideoTracks().length) {
+        revealRemoteVideo();
+      }
       els.remoteVideo.play?.().catch(() => {});
       if (els.remoteAudio) {
         els.remoteAudio.srcObject = session.remoteStream;
@@ -491,29 +571,38 @@ async function setup1to1Peer() {
   };
 
   pc.onconnectionstatechange = () => {
-    if (!session || session.pc !== pc) return;
+    if (!session || session.pc !== pc || session.ending) return;
     if (pc.connectionState === 'connected') {
+      clearTimeout(session.disconnectTimer);
       stopAudioTones();
       clearTimeout(ringTimeout);
-      session.state = 'connected';
-      els.stateText.textContent = 'Connected';
-      els.incoming.hidden = true;
-      els.controls.hidden = false;
-      if (els.camera) els.camera.hidden = session.kind !== 'video';
-      startCallTimer();
+      if (session.answeredAt) {
+        session.state = 'connected';
+        els.incoming.hidden = true;
+        els.controls.hidden = false;
+        setControlVisible(els.camera, session.kind === 'video');
+        setControlVisible(els.flip, session.kind === 'video' && !session.cameraOff);
+        startCallTimer();
+      }
     } else if (pc.connectionState === 'disconnected' && session) {
-      els.stateText.textContent = 'Reconnecting...';
-      session.state = 'reconnecting';
+      if (session.answeredAt) {
+        els.stateText.textContent = 'Reconnecting...';
+        session.state = 'reconnecting';
+      }
       clearTimeout(session.disconnectTimer);
       session.disconnectTimer = setTimeout(() => {
         if (session && session.pc === pc && pc.connectionState === 'disconnected') {
+          clearInterval(callTimer);
+          callTimer = null;
           els.stateText.textContent = 'Call ended';
-          endCall('ended');
+          endCall(session.answeredAt ? 'ended' : 'cancelled');
         }
       }, 8000);
     } else if (['failed', 'closed'].includes(pc.connectionState) && session) {
+      clearInterval(callTimer);
+      callTimer = null;
       els.stateText.textContent = 'Call ended';
-      endCall('ended');
+      endCall(session.answeredAt ? 'ended' : 'cancelled');
     }
   };
 
@@ -561,32 +650,48 @@ async function flush1to1PendingIce() {
   }
 }
 
-function onCallState({ callId, state: callState }) {
+function onCallState({ callId, state: callState, call: updatedCall }) {
   if (!session || session.isGroup || session.call.id !== callId) return;
   stopAudioTones();
   clearTimeout(ringTimeout);
 
   if (callState === 'accepted') {
     playConnectChime();
-    els.stateText.textContent = 'Connected';
     els.incoming.hidden = true;
     els.controls.hidden = false;
-    if (els.camera) els.camera.hidden = session.kind !== 'video';
+    setControlVisible(els.camera, session.kind === 'video');
+    setControlVisible(els.flip, session.kind === 'video' && !session.cameraOff);
+    session.answeredAt = session.answeredAt || (updatedCall?.answered_at ? new Date(updatedCall.answered_at).getTime() : Date.now());
     session.state = 'connected';
     startCallTimer();
   } else if (callState === 'declined') {
+    clearInterval(callTimer);
+    callTimer = null;
+    session.ending = true;
     els.stateText.textContent = 'Declined';
+    els.topTimer?.classList.add('hidden');
     toast('Call declined');
     playDisconnectChime();
+    loadCallsHistory({ force: true, silent: true });
     setTimeout(() => cleanup(), 800);
   } else if (callState === 'busy') {
+    clearInterval(callTimer);
+    callTimer = null;
+    session.ending = true;
     els.stateText.textContent = 'Busy';
+    els.topTimer?.classList.add('hidden');
     toast('Recipient is on another call');
     playDisconnectChime();
+    loadCallsHistory({ force: true, silent: true });
     setTimeout(() => cleanup(), 800);
-  } else if (['ended', 'missed'].includes(callState)) {
-    els.stateText.textContent = callState === 'missed' ? 'Missed call' : 'Call ended';
+  } else if (['ended', 'missed', 'cancelled'].includes(callState)) {
+    clearInterval(callTimer);
+    callTimer = null;
+    session.ending = true;
+    els.stateText.textContent = callState === 'missed' ? 'Missed call' : (callState === 'cancelled' ? 'Cancelled' : 'Call ended');
+    els.topTimer?.classList.add('hidden');
     playDisconnectChime();
+    loadCallsHistory({ force: true, silent: true });
     setTimeout(() => cleanup(), 800);
   }
 }
@@ -612,11 +717,11 @@ async function startGroupCallSession(conversation, kind) {
       outputDeviceId: null,
       cameraOff: kind !== 'video',
       facingMode: 'user',
-      state: 'connected'
+      answeredAt: null,
+      state: 'ringing'
     };
 
     showCallUi(conversation, { display_name: conversation.name || 'Group Call' }, kind, 'Connecting...', 'outgoing');
-    startCallTimer();
 
     // Start local media
     await setupGroupLocalMedia();
@@ -630,11 +735,17 @@ async function startGroupCallSession(conversation, kind) {
       mediaState: { muted: session.muted, cameraOff: session.cameraOff }
     });
 
-    els.stateText.textContent = 'Connected';
+    const existing = joinResult.participants || [];
+    if (existing.length > 0) {
+      session.answeredAt = Date.now();
+      session.state = 'connected';
+      startCallTimer();
+    } else {
+      els.stateText.textContent = 'Waiting for others...';
+    }
     renderGroupGrid();
 
     // Connect with any participants already in room
-    const existing = joinResult.participants || [];
     for (const p of existing) {
       if (p.userId !== state.me?.id) {
         initiateGroupPeerConnection(p);
@@ -684,6 +795,7 @@ async function acceptGroupIncoming() {
     els.incoming.hidden = true;
     els.controls.hidden = false;
     els.stateText.textContent = 'Connecting...';
+    session.answeredAt = Date.now();
     session.state = 'connected';
     playConnectChime();
     startCallTimer();
@@ -697,7 +809,6 @@ async function acceptGroupIncoming() {
       mediaState: { muted: session.muted, cameraOff: session.cameraOff }
     });
 
-    els.stateText.textContent = 'Connected';
     renderGroupGrid();
 
     const existing = joinResult.participants || [];
@@ -738,7 +849,11 @@ async function setupGroupLocalMedia() {
   }
 
   if (session.kind === 'video') {
-    els.flip?.classList.remove('hidden');
+    setControlVisible(els.camera, true);
+    setControlVisible(els.flip, true);
+  } else {
+    setControlVisible(els.camera, false);
+    setControlVisible(els.flip, false);
   }
 
   // Setup local speaking monitor
@@ -819,6 +934,11 @@ async function onGroupUserJoined({ callId, user }) {
   if (!session || !session.isGroup || session.call.id !== callId) return;
   if (user.userId === state.me?.id) return;
   toast(`${user.displayName || 'Someone'} joined the call`);
+  if (!session.answeredAt) {
+    session.answeredAt = Date.now();
+    session.state = 'connected';
+    startCallTimer();
+  }
   initiateGroupPeerConnection(user);
 }
 
@@ -924,8 +1044,11 @@ function onGroupMediaState({ callId, userId, muted, cameraOff }) {
 
 function onGroupEnded({ callId }) {
   if (!session || !session.isGroup || session.call.id !== callId) return;
+  clearInterval(callTimer);
+  callTimer = null;
   toast('Group call ended');
   playDisconnectChime();
+  loadCallsHistory({ force: true, silent: true });
   cleanup();
 }
 
@@ -1070,7 +1193,15 @@ function showCallUi(conversation, peer, kind, stateText, direction) {
   els.name.textContent = peerUser.display_name || conversation?.name || 'Call';
   els.stateText.textContent = stateText;
 
+  if (els.topTimer) {
+    els.topTimer.textContent = '00:00';
+    els.topTimer.classList.add('hidden');
+  }
   if (els.miniName) els.miniName.textContent = peerUser.display_name || conversation?.name || 'Call';
+  if (els.miniTime) els.miniTime.textContent = '00:00';
+
+  els.stage?.classList.toggle('is-video-call', kind === 'video');
+  els.stage?.classList.remove('has-remote-video');
 
   if (session?.isGroup) {
     els.center.classList.add('hidden');
@@ -1081,23 +1212,20 @@ function showCallUi(conversation, peer, kind, stateText, direction) {
     els.groupGrid.classList.add('hidden');
     els.avatar.outerHTML = avatar(peerUser, { size: 'xl', id: 'call-avatar' });
     els.avatar = $('#call-avatar');
-    els.remoteVideo.classList.toggle('hidden', kind !== 'video');
+    els.remoteVideo.classList.add('hidden');
     els.localVideo.classList.add('hidden');
-    els.center.classList.toggle('hidden', kind === 'video' && direction !== 'incoming');
+    els.center.classList.remove('hidden');
     if (els.participantsCount) els.participantsCount.classList.add('hidden');
   }
 
+  setControlVisible(els.camera, kind === 'video');
   if (els.camera) {
-    els.camera.hidden = kind !== 'video';
     els.camera.classList.remove('off');
     els.camera.innerHTML = icon('video');
   }
-  if (els.flip) {
-    els.flip.classList.toggle('hidden', kind !== 'video');
-  }
-  if (els.participantsBtn) {
-    els.participantsBtn.classList.toggle('hidden', !session?.isGroup);
-  }
+  setControlVisible(els.flip, kind === 'video');
+  setControlVisible(els.participantsBtn, Boolean(session?.isGroup));
+
   if (els.mute) {
     els.mute.classList.remove('off');
     els.mute.innerHTML = icon('mic');
@@ -1119,14 +1247,24 @@ function showCallUi(conversation, peer, kind, stateText, direction) {
 
 function startCallTimer() {
   clearInterval(callTimer);
-  const startedAt = session?.call?.started_at ? new Date(session.call.started_at).getTime() : Date.now();
-  callTimer = setInterval(() => {
-    if (!session || (session.state !== 'connected' && session.state !== 'ongoing')) return;
-    const seconds = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+  if (!session || session.ending) return;
+  const answeredAt = session.answeredAt || Date.now();
+  session.answeredAt = answeredAt;
+
+  const updateTick = () => {
+    if (!session || session.ending || (session.state !== 'connected' && session.state !== 'ongoing')) return;
+    const seconds = Math.max(0, Math.floor((Date.now() - answeredAt) / 1000));
     const timeFormatted = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-    els.stateText.textContent = `Ongoing · ${timeFormatted}`;
+    if (els.stateText) els.stateText.textContent = timeFormatted;
+    if (els.topTimer) {
+      els.topTimer.textContent = timeFormatted;
+      els.topTimer.classList.remove('hidden');
+    }
     if (els.miniTime) els.miniTime.textContent = timeFormatted;
-  }, 1000);
+  };
+
+  updateTick();
+  callTimer = setInterval(updateTick, 1000);
 }
 
 function toggleMute() {
@@ -1155,7 +1293,7 @@ function toggleCamera() {
 
   els.camera?.classList.toggle('off', session.cameraOff);
   if (els.camera) els.camera.innerHTML = icon(session.cameraOff ? 'video-off' : 'video');
-  els.flip?.classList.toggle('hidden', session.cameraOff);
+  setControlVisible(els.flip, session.kind === 'video' && !session.cameraOff);
 
   if (!session.isGroup) {
     els.localVideo?.classList.toggle('hidden', session.cameraOff);
@@ -1199,7 +1337,10 @@ async function flipCamera() {
     session.localStream.addTrack(newVideoTrack);
     session.facingMode = newFacing;
 
-    if (els.localVideo) els.localVideo.srcObject = session.localStream;
+    if (els.localVideo) {
+      els.localVideo.srcObject = session.localStream;
+      els.localVideo.classList.toggle('is-mirrored', newFacing === 'user');
+    }
     if (session.isGroup) renderGroupGrid();
     toast(`Switched to ${newFacing === 'user' ? 'front' : 'rear'} camera`);
   } catch {
@@ -1331,22 +1472,30 @@ async function onEndButtonClicked() {
     }
   }
 
-  endCall('ended');
+  const terminalState = (!session.isGroup && !session.answeredAt && session.direction === 'outgoing')
+    ? 'cancelled'
+    : 'ended';
+  endCall(terminalState);
 }
 
 async function leaveCurrentGroupCall() {
   if (!session || !session.isGroup) return;
+  clearInterval(callTimer);
+  callTimer = null;
   const { call, conversation } = session;
   leaveGroupCall({ callId: call.id, conversationId: conversation?.id || call.conversation_id });
   api.leaveCall(call.id).catch(() => {});
   playDisconnectChime();
   cleanup();
+  loadCallsHistory({ force: true, silent: true });
   toast('You left the call');
 }
 
 async function endCall(finalState) {
   if (!session || session.ending) return;
   session.ending = true;
+  clearInterval(callTimer);
+  callTimer = null;
   stopAudioTones();
   clearTimeout(ringTimeout);
   clearTimeout(session.disconnectTimer);
@@ -1363,8 +1512,14 @@ async function endCall(finalState) {
   playDisconnectChime();
 
   if (els.stateText) {
-    els.stateText.textContent = finalState === 'declined' ? 'Declined' : 'Call ended';
+    els.stateText.textContent = finalState === 'declined'
+      ? 'Declined'
+      : (finalState === 'cancelled'
+        ? 'Cancelled'
+        : (finalState === 'missed' ? 'No answer' : 'Call ended'));
   }
+  els.topTimer?.classList.add('hidden');
+  loadCallsHistory({ force: true, silent: true });
   setTimeout(() => cleanup(), 500);
 }
 
@@ -1397,14 +1552,22 @@ function cleanup() {
 
   if (els.screen) els.screen.hidden = true;
   if (els.miniBar) els.miniBar.classList.add('hidden');
+  if (els.topTimer) {
+    els.topTimer.textContent = '00:00';
+    els.topTimer.classList.add('hidden');
+  }
+  els.stage?.classList.remove('is-video-call', 'has-remote-video');
 
   if (els.remoteVideo) {
+    els.remoteVideo.onloadedmetadata = null;
+    els.remoteVideo.onplaying = null;
     els.remoteVideo.srcObject = null;
     els.remoteVideo.classList.add('hidden');
   }
   if (els.localVideo) {
     els.localVideo.srcObject = null;
     els.localVideo.classList.add('hidden');
+    els.localVideo.classList.remove('is-mirrored');
   }
   if (els.remoteAudio) {
     els.remoteAudio.srcObject = null;
@@ -1422,12 +1585,12 @@ function cleanup() {
   els.speaker?.setAttribute('aria-pressed', 'false');
   if (els.speaker) els.speaker.innerHTML = icon('volume-off');
   els.camera?.classList.remove('off');
-  els.flip?.classList.add('hidden');
-  els.participantsBtn?.classList.add('hidden');
+  setControlVisible(els.flip, false);
+  setControlVisible(els.participantsBtn, false);
   if (els.mute) els.mute.innerHTML = icon('mic');
   if (els.camera) {
     els.camera.innerHTML = icon('video');
-    els.camera.hidden = false;
+    setControlVisible(els.camera, true);
   }
 }
 
@@ -1438,20 +1601,33 @@ let callsHistoryFeed = [];
 let callsHistoryLoaded = false;
 
 function formatCallDurationSec(call) {
-  if (!call?.started_at || !call?.ended_at) return '';
-  const start = new Date(call.started_at).getTime();
-  const end = new Date(call.ended_at).getTime();
-  const sec = Math.max(0, Math.round((end - start) / 1000));
-  if (!Number.isFinite(sec) || sec <= 0) return '';
+  if (!call || call.state !== 'ended') return '';
+  let sec = Number.isFinite(Number(call.duration_seconds))
+    ? Math.round(Number(call.duration_seconds))
+    : null;
+  if (sec === null && call.answered_at && call.ended_at) {
+    sec = Math.max(0, Math.round((new Date(call.ended_at).getTime() - new Date(call.answered_at).getTime()) / 1000));
+  }
+  if (sec === null || !Number.isFinite(sec) || sec <= 0) return '';
   const m = Math.floor(sec / 60);
   const s = sec % 60;
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-export async function loadCallsHistory({ force = false } = {}) {
+function formatCallDateTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const datePart = dayLabel(iso);
+  const timePart = formatTime(iso);
+  if (datePart && timePart) return `${datePart}, ${timePart}`;
+  return timePart || datePart || '';
+}
+
+export async function loadCallsHistory({ force = false, silent = false } = {}) {
   const list = $('#calls-list');
-  if (!list) return;
-  if (!callsHistoryLoaded && !callsHistoryFeed.length) {
+  if (!list && !silent) return;
+  if (list && !silent && !callsHistoryLoaded && !callsHistoryFeed.length) {
     list.innerHTML = skeletonList(5);
   }
   try {
@@ -1462,20 +1638,34 @@ export async function loadCallsHistory({ force = false } = {}) {
         saveCachedConversations(state.conversations);
       }
     }
-    const candidates = (state.conversations || [])
-      .filter((c) => c.type === 'dm' || c.type === 'group')
-      .slice(0, 20);
 
-    const results = await Promise.allSettled(
-      candidates.map((conv) => api.callHistory(conv.id).then((res) => ({ conv, calls: res.calls || [] })))
-    );
+    let items = [];
+    const globalRes = await api.allCallHistory().catch(() => null);
+    if (globalRes && Array.isArray(globalRes.calls)) {
+      const convById = new Map((state.conversations || []).map((c) => [String(c.id), c]));
+      items = globalRes.calls.map((call) => {
+        const conv = convById.get(String(call.conversation_id)) || call.conversation || {
+          id: call.conversation_id,
+          type: call.is_group ? 'group' : 'dm',
+          name: 'Conversation'
+        };
+        return { conv, call };
+      });
+    } else {
+      const candidates = (state.conversations || [])
+        .filter((c) => c.type === 'dm' || c.type === 'group')
+        .slice(0, 40);
 
-    const items = [];
-    for (const r of results) {
-      if (r.status !== 'fulfilled') continue;
-      const { conv, calls } = r.value;
-      for (const call of calls) {
-        items.push({ conv, call });
+      const results = await Promise.allSettled(
+        candidates.map((conv) => api.callHistory(conv.id).then((res) => ({ conv, calls: res.calls || [] })))
+      );
+
+      for (const r of results) {
+        if (r.status !== 'fulfilled') continue;
+        const { conv, calls } = r.value;
+        for (const call of calls) {
+          items.push({ conv, call });
+        }
       }
     }
 
@@ -1489,7 +1679,7 @@ export async function loadCallsHistory({ force = false } = {}) {
     callsHistoryLoaded = true;
     renderCallsScreen();
   } catch (err) {
-    if (!callsHistoryFeed.length) {
+    if (list && !silent && !callsHistoryFeed.length) {
       list.innerHTML = `<div class="calls-empty-state">
         <div class="calls-empty-graphic">${icon('phone')}</div>
         <h3>Could not load calls</h3>
@@ -1510,7 +1700,8 @@ export function renderCallsScreen() {
         const title = conversationTitle(conv).toLowerCase();
         const nid = (conv.other_user?.nova_id || conv.other_user?.novaId || '').toLowerCase();
         const st = (call.state || '').toLowerCase();
-        return title.includes(q) || nid.includes(q) || st.includes(q);
+        const kind = (call.kind || 'voice').toLowerCase();
+        return title.includes(q) || nid.includes(q) || st.includes(q) || kind.includes(q);
       })
     : callsHistoryFeed;
 
@@ -1525,37 +1716,67 @@ export function renderCallsScreen() {
         <div class="calls-empty-base"></div>
       </div>
       <h3>${q ? 'No Matching Calls' : 'No Calls Yet'}</h3>
-      <p>${q ? 'Try a different name or DARK CHAT ID.' : 'Just tap the "Keypad" button and make a call to any DARK CHAT ID.'}</p>
-      ${!q ? `<button type="button" class="btn btn-primary btn-sm" id="calls-empty-keypad-btn">${icon('keypad')} Open Keypad</button>` : ''}
+      <p>${q ? 'Try a different name or DARK CHAT ID.' : 'Your recent voice and video calls will appear here automatically.'}</p>
     </div>`;
-    list.querySelector('#calls-empty-keypad-btn')?.addEventListener('click', () => openKeypadSheet());
     return;
   }
 
   const meId = String(state.me?.id || '');
+  const convMap = new Map();
+  filtered.forEach(({ conv }) => {
+    if (conv?.id) convMap.set(String(conv.id), conv);
+  });
+
   const rowsHtml = filtered.map(({ conv, call }) => {
     const title = conversationTitle(conv);
     const avUser = conversationAvatarUser(conv);
     const outgoing = String(call.initiator_id || '') === meId;
-    const isMissed = call.state === 'missed' || call.state === 'declined' || call.state === 'busy';
+    const isMissed = call.state === 'missed';
+    const isDeclined = call.state === 'declined';
+    const isCancelled = call.state === 'cancelled';
+    const isBusy = call.state === 'busy';
     const isVideo = call.kind === 'video';
     const dur = formatCallDurationSec(call);
-    const when = timeAgo(call.started_at || call.created_at);
-    const statusLabel = isMissed
-      ? (call.state === 'declined' ? 'Declined' : 'Missed')
-      : (outgoing ? 'Outgoing' : 'Incoming');
-    const dirIcon = outgoing ? 'arrow-up' : 'arrow-down';
+    const when = formatCallDateTime(call.started_at || call.created_at);
 
-    return `<div class="call-log-row" data-call-conv-id="${escapeHtml(conv.id)}">
-      ${avatar(avUser, { size: 'md' })}
+    let statusLabel = outgoing ? 'Outgoing' : 'Incoming';
+    let dirIcon = outgoing ? 'arrow-up-right' : 'arrow-down-left';
+    let stateClass = outgoing ? 'is-outgoing' : 'is-incoming';
+
+    if (isMissed) {
+      statusLabel = outgoing ? 'No answer' : 'Missed';
+      dirIcon = 'phone-missed';
+      stateClass = 'is-missed';
+    } else if (isDeclined) {
+      statusLabel = 'Declined';
+      dirIcon = 'phone-hangup';
+      stateClass = 'is-declined';
+    } else if (isCancelled) {
+      statusLabel = 'Cancelled';
+      dirIcon = 'arrow-up-right';
+      stateClass = 'is-cancelled';
+    } else if (isBusy) {
+      statusLabel = 'Busy';
+      dirIcon = 'phone-off';
+      stateClass = 'is-missed';
+    }
+
+    const typeText = `${statusLabel} ${isVideo ? 'video' : 'voice'}${call.is_group ? ' group' : ''}`;
+
+    return `<div class="call-log-row ${stateClass}" data-call-conv-id="${escapeHtml(conv.id)}" data-call-kind="${escapeHtml(call.kind || 'voice')}" role="button" tabindex="0">
+      <div class="call-log-avatar-wrap">${avatar(avUser, { size: 'md' })}</div>
       <div class="call-log-main">
-        <div class="call-log-title truncate">${escapeHtml(title)}${conv.type === 'group' ? ' <span class="call-log-tag">Group</span>' : ''}</div>
-        <div class="call-log-meta ${isMissed ? 'is-missed' : ''}">
-          <span class="call-log-dir">${icon(dirIcon)}</span>
-          <span>${statusLabel} ${isVideo ? 'video' : 'voice'}</span>
-          ${dur ? `<span>· ${dur}</span>` : ''}
-          <span>· ${escapeHtml(when)}</span>
+        <div class="call-log-title truncate">
+          <span class="truncate">${escapeHtml(title)}</span>
+          ${conv.type === 'group' ? '<span class="call-log-tag">Group</span>' : ''}
+          ${isMissed && !outgoing ? '<span class="call-log-missed-pill">Missed</span>' : ''}
         </div>
+        <div class="call-log-meta ${stateClass}">
+          <span class="call-log-dir">${icon(dirIcon)}</span>
+          <span>${escapeHtml(typeText)}</span>
+          ${dur ? `<span class="call-log-dur">· ${escapeHtml(dur)}</span>` : ''}
+        </div>
+        <div class="call-log-when">${escapeHtml(when)}</div>
       </div>
       <div class="call-log-actions">
         <button type="button" class="icon-btn call-log-btn" data-call-again="${escapeHtml(conv.id)}" data-call-kind="voice" aria-label="Voice call ${escapeHtml(title)}" title="Voice call">${icon('phone')}</button>
@@ -1567,19 +1788,29 @@ export function renderCallsScreen() {
   list.innerHTML = `<div class="grouped-card-list calls-grouped-card">${rowsHtml}</div>
     <div class="chats-privacy-footer">${icon('lock')}<span>Your voice and video calls are encrypted in transit</span></div>`;
 
+  const startFromRow = (convId, kind) => {
+    const conv = (state.conversations || []).find((c) => String(c.id) === String(convId))
+      || convMap.get(String(convId));
+    if (!conv) return;
+    emit('call:start', { conversation: conv, kind: kind || 'voice' });
+  };
+
   list.querySelectorAll('[data-call-again]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const conv = (state.conversations || []).find((c) => String(c.id) === String(btn.dataset.callAgain));
-      if (!conv) return;
-      emit('call:start', { conversation: conv, kind: btn.dataset.callKind || 'voice' });
+      startFromRow(btn.dataset.callAgain, btn.dataset.callKind || 'voice');
     });
   });
 
   list.querySelectorAll('[data-call-conv-id]').forEach((row) => {
     row.addEventListener('click', () => {
-      const conv = (state.conversations || []).find((c) => String(c.id) === String(row.dataset.callConvId));
-      if (conv) emit('chat:open', conv);
+      startFromRow(row.dataset.callConvId, row.dataset.callKind || 'voice');
+    });
+    row.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        startFromRow(row.dataset.callConvId, row.dataset.callKind || 'voice');
+      }
     });
   });
 }

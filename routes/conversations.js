@@ -618,6 +618,17 @@ router.post('/:id/messages', async (req, res) => {
     let fileName = req.body?.fileName || media?.name || null;
     let fileSize = req.body?.fileSize || media?.size || null;
 
+    if (
+      mediaType === 'call'
+      || media?.type === 'call'
+      || req.body?.callLog
+      || req.body?.call_log
+      || req.body?.systemGenerated
+      || req.body?.system_generated
+    ) {
+      return res.status(400).json({ error: 'System call events cannot be sent manually' });
+    }
+
     if (!content && !media && !mediaUrl && !codeSnippet && !location && !sharedContact) {
       return res.status(400).json({ error: 'Message text, code snippet, or attachment is required' });
     }

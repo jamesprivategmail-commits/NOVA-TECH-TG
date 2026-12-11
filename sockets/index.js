@@ -74,16 +74,45 @@ function initSockets(io) {
       io.emit('presence', { userId, online: true, connections: onlineSockets.get(userId) });
     }
 
+    async function emitTerminalCallArtifacts(updated) {
+      if (!updated) return;
+      if (updated._callLogMessage) {
+        io.to(`conv:${updated.conversation_id}`).emit('message:new', updated._callLogMessage);
+      }
+      if (['declined', 'ended', 'missed', 'busy', 'cancelled'].includes(updated.state)) {
+        const conv = updated.conversation_id ? await getConversationById(updated.conversation_id).catch(() => null) : null;
+        const members = new Set([...(conv?.member_ids || []).map(String)]);
+        if (updated.initiator_id) members.add(String(updated.initiator_id));
+        if (updated.target_user_id) members.add(String(updated.target_user_id));
+        for (const uid of members) {
+          io.to(`user:${uid}`).emit('call:history-updated', { call: updated });
+        }
+      }
+    }
+
     // ==========================================
     // 1-TO-1 CALL SIGNALING & EVENTS
     // ==========================================
     socket.on('call:invite', async ({ targetUserId, call }) => {
       if (!targetUserId || !call) return;
-      io.to(`user:${targetUserId}`).emit('call:incoming', { call, fromUserId: userId });
+      let callerInfo = null;
+      try {
+        callerInfo = await getUserById(userId);
+      } catch {}
+
+      const caller = callerInfo ? {
+        id: callerInfo.id,
+        nova_id: callerInfo.nova_id || null,
+        display_name: callerInfo.display_name || 'User',
+        avatar_url: callerInfo.avatar_url || null,
+        avatar_color: callerInfo.avatar_color || '#0A84FF',
+        is_verified: Boolean(callerInfo.is_verified)
+      } : null;
+
+      io.to(`user:${targetUserId}`).emit('call:incoming', { call, fromUserId: userId, caller });
 
       // In-app notification for incoming call
       try {
-        const callerInfo = await getUserById(userId);
         const notification = await createNotification({
           userId: targetUserId,
           actorId: userId,
@@ -111,14 +140,17 @@ function initSockets(io) {
 
     socket.on('call:state', async ({ targetUserId, callId, state }) => {
       if (!callId || !state) return;
-      if (targetUserId) {
-        io.to(`user:${targetUserId}`).emit('call:state', { callId, state, fromUserId: userId });
-      }
+      let updated = null;
       try {
-        await updateCallSessionState(callId, state);
+        updated = await updateCallSessionState(callId, state);
       } catch (err) {
         console.error('Update call session state error:', err);
       }
+      const effectiveState = updated?.state || state;
+      if (targetUserId) {
+        io.to(`user:${targetUserId}`).emit('call:state', { callId, state: effectiveState, fromUserId: userId, call: updated || null });
+      }
+      await emitTerminalCallArtifacts(updated);
     });
 
     // ==========================================
@@ -285,7 +317,8 @@ function initSockets(io) {
           const targetConvId = conversationId || room.conversationId;
           if (room.participants.size === 0) {
             activeCallRooms.delete(callId);
-            await updateCallSessionState(callId, 'ended').catch(() => {});
+            const updated = await updateCallSessionState(callId, 'ended').catch(() => null);
+            await emitTerminalCallArtifacts(updated);
             if (targetConvId) {
               io.to(`conv:${targetConvId}`).emit('call:group:ended', { callId, conversationId: targetConvId });
             }
@@ -314,7 +347,8 @@ function initSockets(io) {
         const room = activeCallRooms.get(callId);
         const targetConvId = conversationId || room?.conversationId;
         activeCallRooms.delete(callId);
-        await updateCallSessionState(callId, 'ended').catch(() => {});
+        const updated = await updateCallSessionState(callId, 'ended').catch(() => null);
+        await emitTerminalCallArtifacts(updated);
         io.to(`call:room:${callId}`).emit('call:group:ended', { callId, conversationId: targetConvId });
         if (targetConvId) {
           io.to(`conv:${targetConvId}`).emit('call:group:ended', { callId, conversationId: targetConvId });
@@ -325,8 +359,12 @@ function initSockets(io) {
     });
 
     // content: text message. media: { type, data|url, mime, duration, name, size } optional
-    socket.on('message:send', async ({ conversationId, content, media, viewOnce = false, codeSnippet = null, location = null, sharedContact = null, fileName = null, fileSize = null, replyToId, statusReply, clientMessageId }, ack) => {
+    socket.on('message:send', async (payload, ack) => {
+      const { conversationId, content, media, mediaType = null, callLog = null, call_log = null, systemGenerated = false, system_generated = false, viewOnce = false, codeSnippet = null, location = null, sharedContact = null, fileName = null, fileSize = null, replyToId, statusReply, clientMessageId } = payload || {};
       try {
+        if (mediaType === 'call' || media?.type === 'call' || callLog || call_log || systemGenerated || system_generated) {
+          return ack?.({ error: 'System call events cannot be sent manually' });
+        }
         const startedAt = process.hrtime.bigint();
         const hasText = content && content.trim();
         const hasMedia = media && (media.data || media.url) && media.type;
@@ -537,7 +575,9 @@ function initSockets(io) {
             const targetConvId = room.conversationId;
             if (room.participants.size === 0) {
               activeCallRooms.delete(callId);
-              updateCallSessionState(callId, 'ended').catch(() => {});
+              updateCallSessionState(callId, 'ended')
+                .then((updated) => emitTerminalCallArtifacts(updated))
+                .catch(() => {});
               if (targetConvId) {
                 io.to(`conv:${targetConvId}`).emit('call:group:ended', { callId, conversationId: targetConvId });
               }

@@ -6561,4 +6561,274 @@ body.theme-dark .contact-card-msg,
   flex: 1 1 auto;
 }
 
+/* ==========================================================================
+   CALL SYSTEM IMPROVEMENTS: EVENT CARDS, HISTORY ROWS & CALL STAGE
+   ========================================================================== */
+.message.call-event-msg {
+  align-self: center !important;
+  max-width: min(92%, 360px) !important;
+  width: 100%;
+  margin: 6px auto;
+}
+.call-event-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 12px;
+  border-radius: 16px;
+  background: rgba(20, 24, 34, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 6px 18px rgba(0, 0, 0, 0.24);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  --call-tone: #3a9bfc;
+  --call-tone-bg: rgba(58, 155, 252, 0.16);
+}
+body.theme-light .call-event-card {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(17, 24, 39, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 4px 16px rgba(17, 24, 39, 0.07);
+}
+.call-event-card.is-voice.is-outgoing {
+  --call-tone: #3a9bfc;
+  --call-tone-bg: rgba(58, 155, 252, 0.16);
+}
+.call-event-card.is-voice.is-incoming {
+  --call-tone: #34c759;
+  --call-tone-bg: rgba(52, 199, 89, 0.16);
+}
+.call-event-card.is-video.is-outgoing {
+  --call-tone: #5ac8fa;
+  --call-tone-bg: rgba(90, 200, 250, 0.18);
+}
+.call-event-card.is-video.is-incoming {
+  --call-tone: #47d6c6;
+  --call-tone-bg: rgba(71, 214, 198, 0.18);
+}
+.call-event-card.is-missed {
+  --call-tone: #ff453a;
+  --call-tone-bg: rgba(255, 69, 58, 0.18);
+  border-color: rgba(255, 69, 58, 0.32);
+  background: linear-gradient(135deg, rgba(255, 69, 58, 0.12), rgba(20, 24, 34, 0.92));
+}
+body.theme-light .call-event-card.is-missed {
+  background: linear-gradient(135deg, rgba(255, 69, 58, 0.09), rgba(255, 255, 255, 0.96));
+  border-color: rgba(255, 69, 58, 0.28);
+}
+.call-event-card.is-declined {
+  --call-tone: #ff9f0a;
+  --call-tone-bg: rgba(255, 159, 10, 0.18);
+  border-color: rgba(255, 159, 10, 0.28);
+}
+.call-event-card.is-cancelled,
+.call-event-card.is-busy {
+  --call-tone: #8e8e93;
+  --call-tone-bg: rgba(142, 142, 147, 0.18);
+}
+
+.call-event-icon-wrap {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--call-tone-bg);
+  color: var(--call-tone);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.call-event-main-ico .icon {
+  width: 20px;
+  height: 20px;
+}
+.call-event-dir-badge {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  background: var(--surface, #16181f);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--call-tone);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+}
+body.theme-light .call-event-dir-badge {
+  background: #ffffff;
+  border-color: rgba(17, 24, 39, 0.1);
+}
+.call-event-dir-badge .icon {
+  width: 11px;
+  height: 11px;
+}
+
+.call-event-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.call-event-kicker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.call-event-system-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--call-tone);
+}
+.call-event-system-tag .icon {
+  width: 10px;
+  height: 10px;
+}
+.call-event-time {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+.call-event-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.25;
+}
+.call-event-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.call-event-card.is-missed .call-event-status {
+  color: #ff453a;
+  font-weight: 600;
+}
+.call-event-card.is-declined .call-event-status {
+  color: #ff9f0a;
+  font-weight: 600;
+}
+.call-event-group-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(128, 128, 145, 0.16);
+  color: var(--text);
+}
+.call-event-callback {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--call-tone-bg);
+  color: var(--call-tone);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 0.12s ease, filter 0.12s ease;
+}
+.call-event-callback:hover {
+  filter: brightness(1.1);
+}
+.call-event-callback:active {
+  transform: scale(0.93);
+}
+.call-event-callback .icon {
+  width: 17px;
+  height: 17px;
+}
+
+/* Calls History Missed Highlight & Timestamp */
+.call-log-row.is-missed {
+  background: rgba(255, 59, 48, 0.06);
+}
+.call-log-row.is-missed .call-log-title {
+  color: #ff453a;
+}
+body.theme-light .call-log-row.is-missed .call-log-title {
+  color: #d93025;
+}
+.call-log-missed-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(255, 59, 48, 0.16);
+  color: #ff453a;
+  flex-shrink: 0;
+}
+.call-log-meta.is-declined {
+  color: #ff9f0a;
+}
+.call-log-meta.is-cancelled {
+  color: var(--muted);
+}
+.call-log-when {
+  font-size: 11.5px;
+  color: var(--dim, var(--muted));
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Call Screen Timer, Labeled Controls & Video Layout */
+.call-top-timer {
+  font-size: 13px;
+  font-weight: 600;
+  color: #34c759;
+  font-variant-numeric: tabular-nums;
+  margin-top: 2px;
+}
+.call-control-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.call-control-item.hidden,
+.call-control-item[hidden] {
+  display: none !important;
+}
+.call-control-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.78);
+  letter-spacing: 0.02em;
+}
+.call-stage.is-video-call .call-video.remote {
+  border-radius: 18px;
+}
+.call-stage.has-remote-video .call-center {
+  display: none !important;
+}
+.call-video.local.is-mirrored {
+  transform: scaleX(-1);
+}
+.call-stage .call-video.local {
+  right: 12px;
+  bottom: 12px;
+  width: 108px;
+  height: 152px;
+  z-index: 6;
+}
+@media (max-width: 380px) {
+  .call-stage .call-video.local {
+    width: 92px;
+    height: 132px;
+  }
+}
+
+
 

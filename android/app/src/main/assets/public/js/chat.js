@@ -723,17 +723,74 @@ export async function openConversation(conv, { skipScrollToEnd = false } = {}) {
 
     const calls = callHistoryRes.calls || [];
     if (calls.length) {
-      const callLogs = calls.map((call) => ({
-        id: `call_${call.id}`,
-        conversation_id: conv.id,
-        sender_id: call.initiator_id,
-        created_at: call.ended_at || call.started_at,
-        call_log: { kind: call.kind, state: call.state, started_at: call.started_at, ended_at: call.ended_at },
-        display_name: conv.other_user?.display_name || conv.name || 'Call'
-      }));
-      const existing = new Set(state.messages[conv.id].map((message) => message.id));
-      state.messages[conv.id].push(...callLogs.filter((message) => !existing.has(message.id)));
-      state.messages[conv.id].sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+      const msgList = state.messages[conv.id];
+      const byCallId = new Set(
+        msgList.map((m) => m.call_log?.call_id).filter(Boolean).map(String)
+      );
+      const byMsgId = new Set(msgList.map((m) => String(m.id)));
+      const toAdd = [];
+
+      for (const call of calls) {
+        if (!call?.id) continue;
+        const callIdStr = String(call.id);
+        if (byCallId.has(callIdStr) || byMsgId.has(`call_${callIdStr}`)) continue;
+
+        const callTs = new Date(call.ended_at || call.started_at || 0).getTime();
+        const legacyMatch = msgList.find((m) => (
+          m.media_type === 'call'
+          && !m.call_log
+          && Math.abs(new Date(m.created_at || 0).getTime() - callTs) < 8000
+        ));
+
+        const answered = Boolean(call.state === 'ended' && (call.answered_at || Number(call.duration_seconds) > 0));
+        const durSec = answered
+          ? (Number.isFinite(Number(call.duration_seconds))
+            ? Math.max(0, Math.round(Number(call.duration_seconds)))
+            : (call.answered_at && call.ended_at
+              ? Math.max(0, Math.round((new Date(call.ended_at).getTime() - new Date(call.answered_at).getTime()) / 1000))
+              : null))
+          : null;
+
+        const structuredLog = {
+          call_id: call.id,
+          kind: call.kind === 'video' ? 'video' : 'voice',
+          state: call.state || 'ended',
+          initiator_id: call.initiator_id,
+          target_user_id: call.target_user_id || null,
+          is_group: Boolean(call.is_group),
+          started_at: call.started_at,
+          answered_at: call.answered_at || null,
+          ended_at: call.ended_at || null,
+          duration_seconds: durSec,
+          answered,
+          system_generated: true
+        };
+
+        if (legacyMatch) {
+          legacyMatch.call_log = structuredLog;
+          legacyMatch.system_generated = true;
+          byCallId.add(callIdStr);
+          continue;
+        }
+
+        if (['missed', 'declined', 'ended', 'busy', 'cancelled'].includes(call.state)) {
+          toAdd.push({
+            id: `call_${call.id}`,
+            conversation_id: conv.id,
+            sender_id: call.initiator_id,
+            media_type: 'call',
+            system_generated: true,
+            created_at: call.ended_at || call.started_at,
+            call_log: structuredLog,
+            display_name: conv.other_user?.display_name || conv.name || 'Call'
+          });
+        }
+      }
+
+      if (toAdd.length) {
+        msgList.push(...toAdd);
+        msgList.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+      }
     }
 
     markConversationRead(conv.id);
@@ -1195,15 +1252,131 @@ function metaHtml(msg) {
   return `<div class="meta">${edited}${pin}<span>${escapeHtml(formatTime(msg.created_at))}</span>${msg.sender_id === state.me?.id ? ticking : ''}</div>`;
 }
 
+function formatCallEventDuration(seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  const total = Math.round(seconds);
+  const hrs = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hrs > 0) return `${hrs}h ${mins}m`;
+  if (mins > 0) return `${mins}m ${secs}s`;
+  return `${secs}s`;
+}
+
+function formatCallPreviewText(callLog) {
+  if (!callLog) return 'Call';
+  const mode = callLog.kind === 'video' ? 'Video call' : 'Voice call';
+  if (callLog.state === 'missed') return `Missed ${mode.toLowerCase()}`;
+  if (callLog.state === 'declined') return `Declined ${mode.toLowerCase()}`;
+  if (callLog.state === 'cancelled') return `Cancelled ${mode.toLowerCase()}`;
+  if (callLog.state === 'busy') return `Busy · ${mode}`;
+  const sec = Number.isFinite(Number(callLog.duration_seconds)) ? Math.round(Number(callLog.duration_seconds)) : null;
+  if (callLog.answered && sec !== null && sec > 0) {
+    return `${mode} · ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+  }
+  return mode;
+}
+
+function callEventCardHtml(msg) {
+  const log = msg.call_log || {};
+  const meId = String(state.me?.id || '');
+  const initiatorId = String(log.initiator_id || msg.sender_id || '');
+  const outgoing = initiatorId === meId;
+  const isVideo = log.kind === 'video';
+  const callState = log.state || 'ended';
+
+  const isMissed = callState === 'missed';
+  const isDeclined = callState === 'declined';
+  const isCancelled = callState === 'cancelled';
+  const isBusy = callState === 'busy';
+
+  let durSeconds = null;
+  if (callState === 'ended' && (log.answered || log.answered_at || Number(log.duration_seconds) > 0)) {
+    if (Number.isFinite(Number(log.duration_seconds))) {
+      durSeconds = Math.max(0, Math.round(Number(log.duration_seconds)));
+    } else if (log.answered_at && log.ended_at) {
+      durSeconds = Math.max(0, Math.round((new Date(log.ended_at).getTime() - new Date(log.answered_at).getTime()) / 1000));
+    }
+  }
+  const durationLabel = durSeconds ? formatCallEventDuration(durSeconds) : '';
+
+  let title = '';
+  let statusText = '';
+  let mainIcon = isVideo ? 'video' : 'phone';
+  let badgeIcon = outgoing ? 'arrow-up-right' : 'arrow-down-left';
+  let outcomeClass = 'is-answered';
+
+  if (isMissed) {
+    outcomeClass = 'is-missed';
+    mainIcon = isVideo ? 'video-off' : 'phone-missed';
+    badgeIcon = 'alert';
+    title = isVideo ? 'Missed video call' : 'Missed voice call';
+    statusText = outgoing ? 'No answer' : 'Tap to call back';
+  } else if (isDeclined) {
+    outcomeClass = 'is-declined';
+    mainIcon = 'phone-hangup';
+    badgeIcon = outgoing ? 'arrow-up-right' : 'arrow-down-left';
+    title = isVideo ? 'Declined video call' : 'Declined voice call';
+    statusText = outgoing ? 'Call was declined' : 'You declined';
+  } else if (isCancelled) {
+    outcomeClass = 'is-cancelled';
+    mainIcon = isVideo ? 'video-off' : 'phone-off';
+    badgeIcon = 'arrow-up-right';
+    title = isVideo ? 'Cancelled video call' : 'Cancelled voice call';
+    statusText = outgoing ? 'Cancelled before answer' : 'Caller hung up';
+  } else if (isBusy) {
+    outcomeClass = 'is-busy';
+    mainIcon = 'phone-off';
+    badgeIcon = 'alert';
+    title = isVideo ? 'Busy · Video call' : 'Busy · Voice call';
+    statusText = 'Line busy';
+  } else if (isVideo) {
+    title = outgoing ? 'Outgoing video call' : 'Incoming video call';
+    statusText = durationLabel ? `Duration ${durationLabel}` : 'Video call connected';
+  } else {
+    title = outgoing ? 'Outgoing voice call' : 'Incoming voice call';
+    statusText = durationLabel ? `Duration ${durationLabel}` : 'Voice call connected';
+  }
+
+  const cardClasses = [
+    'call-event-card',
+    isVideo ? 'is-video' : 'is-voice',
+    outgoing ? 'is-outgoing' : 'is-incoming',
+    outcomeClass
+  ].join(' ');
+
+  return `<div class="message call-log call-event-msg" data-msg="${escapeHtml(msg.id)}" role="article" aria-label="${escapeHtml(title)}">
+    <div class="${cardClasses}">
+      <div class="call-event-icon-wrap" aria-hidden="true">
+        <span class="call-event-main-ico">${icon(mainIcon)}</span>
+        <span class="call-event-dir-badge">${icon(badgeIcon)}</span>
+      </div>
+      <div class="call-event-body">
+        <div class="call-event-kicker">
+          <span class="call-event-system-tag">${icon('lock')} SYSTEM CALL EVENT</span>
+          <span class="call-event-time">${escapeHtml(formatTime(msg.created_at))}</span>
+        </div>
+        <div class="call-event-title">${escapeHtml(title)}</div>
+        <div class="call-event-sub">
+          <span class="call-event-status">${escapeHtml(statusText)}</span>
+          ${log.is_group ? '<span class="call-event-group-tag">Group</span>' : ''}
+        </div>
+      </div>
+      <button type="button" class="call-event-callback" data-call-back-kind="${isVideo ? 'video' : 'voice'}" aria-label="Call back (${isVideo ? 'video' : 'voice'})" title="${isVideo ? 'Video call back' : 'Voice call back'}">
+        ${icon(isVideo ? 'video' : 'phone')}
+      </button>
+    </div>
+  </div>`;
+}
+
 function messageHtml(msg, index, list) {
-  if (msg.call_log) {
-    const ownCall = msg.sender_id === state.me?.id;
-    const log = msg.call_log;
-    const seconds = log.ended_at && log.started_at ? Math.max(0, Math.round((new Date(log.ended_at) - new Date(log.started_at)) / 1000)) : 0;
-    const duration = seconds ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : '';
-    const label = log.state === 'missed' ? 'Missed call' : log.state === 'declined' ? 'Declined call' : log.state === 'busy' ? 'Busy' : log.state === 'ringing' ? 'Ongoing call' : 'Call ended';
-    const cls = ['message', 'call-log', ownCall ? 'own' : ''].filter(Boolean).join(' ');
-    return `<div class="${cls}" data-msg="${escapeHtml(msg.id)}"><div class="bubble call-bubble">${icon(log.state === 'missed' ? 'phone-off' : 'phone')}<span>${label}${duration ? ` · ${duration}` : ''}</span></div><div class="meta">${escapeHtml(formatTime(msg.created_at))}</div></div>`;
+  const isTrustedCallEvent = Boolean(
+    msg.call_log
+    && (msg.media_type === 'call' || String(msg.id || '').startsWith('call_'))
+    && (msg.system_generated || msg.call_log.system_generated || String(msg.id || '').startsWith('call_'))
+  );
+  if (isTrustedCallEvent) {
+    return callEventCardHtml(msg);
   }
   const own = msg.sender_id === state.me?.id;
   const prev = list[index - 1];
@@ -1508,7 +1681,9 @@ export function onIncomingMessage(msg) {
   if (conv) {
     conv.last_message = msg.view_once
       ? '👁️ View once message'
-      : (msg.content || (msg.code_snippet ? `💻 ${msg.code_snippet.language || 'Code'} snippet` : (msg.location ? `📍 ${msg.location.label || 'Location'}` : (msg.shared_contact ? `👤 ${msg.shared_contact.displayName || 'Contact'}` : (msg.file_name ? `📎 ${msg.file_name}` : (msg.media_type ? 'Attachment' : ''))))));
+      : (msg.media_type === 'call' && msg.call_log
+        ? formatCallPreviewText(msg.call_log)
+        : (msg.content || (msg.code_snippet ? `💻 ${msg.code_snippet.language || 'Code'} snippet` : (msg.location ? `📍 ${msg.location.label || 'Location'}` : (msg.shared_contact ? `👤 ${msg.shared_contact.displayName || 'Contact'}` : (msg.file_name ? `📎 ${msg.file_name}` : (msg.media_type ? 'Attachment' : '')))))));
     conv.last_message_at = msg.created_at;
     conv.last_sender_id = msg.sender_id;
     conv.marked_unread = false;
@@ -3046,6 +3221,14 @@ function showViewOnceViewerModal(revealed) {
 
 // ---------------- message actions ----------------
 function onMessagesClick(event) {
+  // Call event card quick call-back button
+  const callBackBtn = event.target.closest('[data-call-back-kind]');
+  if (callBackBtn) {
+    event.stopPropagation();
+    startCall(callBackBtn.getAttribute('data-call-back-kind') || 'voice');
+    return;
+  }
+
   // Desktop 3-dot message menu trigger
   const menuBtn = event.target.closest('[data-msg-menu]');
   if (menuBtn) {

@@ -539,6 +539,10 @@ module.exports = {
     return Object.values(store.calls).filter(c => String(c.conversation_id) === String(convId));
   },
 
+  getAllCalls() {
+    return Object.values(store.calls || {}).map(c => ({ ...c }));
+  },
+
   // Storage
   setStorageFile(fileId, data) {
     store.storage_files[String(fileId)] = { ...data };

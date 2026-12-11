@@ -328,6 +328,7 @@ export const api = {
 
   // calls
   iceServers: () => request('/calls/ice-servers'),
+  allCallHistory: () => request('/calls/history'),
   callHistory: (conversationId) => request(`/calls/history/${encodeURIComponent(conversationId)}`),
   activeCall: (conversationId) => request(`/calls/active/${encodeURIComponent(conversationId)}`),
   startCall: (conversationId, kind) => request('/calls', { method: 'POST', body: { conversationId, kind } }),

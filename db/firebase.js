@@ -1,57 +1,6 @@
-const fs = require('fs');
-const path = require('path');
 const crypto = require('crypto');
 const { managementDefaults } = require('./conversationPermissions');
-const { initializeApp, getApps } = require('firebase/app');
-const {
-  getAuth,
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  signInAnonymously
-} = require('firebase/auth');
-const {
-  getFirestore,
-  doc,
-  getDoc,
-  setDoc,
-  updateDoc,
-  deleteDoc,
-  collection,
-  query,
-  where,
-  orderBy,
-  limit,
-  getDocs,
-  Timestamp,
-  arrayUnion,
-  arrayRemove
-} = require('firebase/firestore');
-const {
-  getStorage,
-  ref: storageRef,
-  uploadBytes,
-  getBytes,
-  deleteObject
-} = require('firebase/storage');
-const cacheStore = require('./cacheStore');
-
-// Load config from firebase-applet-config.json
-const configPath = path.join(__dirname, '..', 'firebase-applet-config.json');
-let config = {};
-if (fs.existsSync(configPath)) {
-  try {
-    config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-  } catch (e) {
-    console.warn('Could not parse firebase-applet-config.json:', e.message);
-  }
-}
-
-let firebaseApp = null;
-let firestoreDb = null;
-let firebaseAuth = null;
-let firebaseStorage = null;
-let isInitialized = false;
-let initPromise = null;
+const cacheStore = require('./sqliteStore');
 
 const OperationType = {
   CREATE: 'create',
@@ -59,253 +8,35 @@ const OperationType = {
   DELETE: 'delete',
   LIST: 'list',
   GET: 'get',
-  WRITE: 'write',
+  WRITE: 'write'
 };
 
-function stripUndefined(value) {
-  if (value === undefined) return undefined;
-  if (value === null || typeof value !== 'object') return value;
-  if (value instanceof Date) return value.toISOString();
-  if (Array.isArray(value)) {
-    return value.map((item) => stripUndefined(item)).filter((item) => item !== undefined);
-  }
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== null && proto !== Object.prototype) return value;
-  const out = {};
-  for (const [k, v] of Object.entries(value)) {
-    if (v === undefined) continue;
-    const cleaned = stripUndefined(v);
-    if (cleaned !== undefined) out[k] = cleaned;
-  }
-  return out;
-}
-
-function canUseFirestore() {
-  return Boolean(firestoreDb && firebaseAuth?.currentUser);
-}
-
 function isFirestoreActive() {
-  return canUseFirestore();
+  return false;
 }
 
-function handleFirestoreError(error, operationType, path = null) {
+function handleFirestoreError(error, operationType, targetPath = null) {
   const msg = error instanceof Error ? error.message : String(error);
-  const isQuota = msg.includes('Quota exceeded') || error?.code === 'resource-exhausted';
-  if (isQuota) {
-    console.warn(`[Firestore Quota Notice] ${operationType} on ${path || 'unknown'} - using resilient local store.`);
-    return;
-  }
-  const errInfo = {
-    error: msg,
-    operationType,
-    path,
-    authInfo: {
-      userId: firebaseAuth?.currentUser?.uid || null,
-      email: firebaseAuth?.currentUser?.email || null,
-      emailVerified: firebaseAuth?.currentUser?.emailVerified ?? null,
-      isAnonymous: firebaseAuth?.currentUser?.isAnonymous ?? null,
-      tenantId: firebaseAuth?.currentUser?.tenantId || null
-    }
-  };
-  console.warn(`Firestore Error [${operationType}]:`, JSON.stringify(errInfo));
+  console.warn(`Database notice [${operationType}] (${targetPath || 'local'}):`, msg);
 }
 
 async function ensureInit() {
-  if (isInitialized && firestoreDb) return firestoreDb;
-  if (initPromise) return initPromise;
-
-  initPromise = (async () => {
-    try {
-      if (!getApps().length) {
-        firebaseApp = initializeApp(config);
-      } else {
-        firebaseApp = getApps()[0];
-      }
-      firebaseAuth = getAuth(firebaseApp);
-      try {
-        firebaseStorage = getStorage(firebaseApp);
-      } catch (e) {
-        console.warn('Firebase Storage init notice:', e.message);
-      }
-
-      const email = process.env.FIREBASE_SERVICE_EMAIL || '';
-      const password = process.env.FIREBASE_SERVICE_PASSWORD || '';
-      try {
-        if (email && password) {
-          await signInWithEmailAndPassword(firebaseAuth, email, password);
-        } else {
-          await signInAnonymously(firebaseAuth);
-        }
-      } catch (e) {
-        if (email && password && (e.code === 'auth/user-not-found' || e.code === 'auth/invalid-credential')) {
-          try {
-            await createUserWithEmailAndPassword(firebaseAuth, email, password);
-          } catch {
-            // ignore
-          }
-        }
-      }
-
-      const dbId = config.firestoreDatabaseId || undefined;
-      firestoreDb = getFirestore(firebaseApp, dbId);
-      isInitialized = true;
-
-      if (firebaseAuth?.currentUser) {
-        console.log('✅ Firebase initialized successfully for DARK CHAT (database:', dbId, ')');
-        await Promise.race([
-          syncRecentFromFirestore(),
-          new Promise((resolve) => setTimeout(resolve, 4000))
-        ]);
-      } else {
-        console.log('ℹ️ DARK CHAT using local resilient store (database:', dbId, '- Firebase service auth not active).');
-      }
-    } catch (err) {
-      console.warn('Firebase init fallback to local resilient store:', err.message);
-      isInitialized = true;
-    }
-    return firestoreDb;
-  })();
-
-  return initPromise;
-}
-
-async function syncRecentFromFirestore() {
-  if (!canUseFirestore()) return;
-  try {
-    const snap = await getDocs(query(collection(firestoreDb, 'users'), limit(300)));
-    for (const d of snap.docs) {
-      const u = d.data();
-      if (u && u.id) {
-        // Do not overwrite local user profile with missing remote fields or older data
-        const existing = cacheStore.getUserById(u.id);
-        if (existing) {
-          const isExistingNewer = new Date(existing.updated_at || 0) >= new Date(u.updated_at || 0);
-          const base = isExistingNewer ? { ...u, ...existing } : { ...existing, ...u };
-          const merged = { ...base };
-          if (existing.display_name && (isExistingNewer || !u.display_name)) merged.display_name = existing.display_name;
-          if (existing.email && (isExistingNewer || !u.email)) merged.email = existing.email;
-          if (existing.password_hash && (isExistingNewer || !u.password_hash)) merged.password_hash = existing.password_hash;
-          if (existing.is_admin === true && (isExistingNewer || u.is_admin === undefined)) merged.is_admin = true;
-          if (existing.bio !== undefined && (isExistingNewer || u.bio === undefined)) merged.bio = existing.bio;
-          if (existing.avatar_url && (isExistingNewer || !u.avatar_url)) merged.avatar_url = existing.avatar_url;
-          cacheStore.setUser(merged);
-        } else {
-          cacheStore.setUser(u);
-        }
-      }
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'users');
-  }
-
-  try {
-    const cSnap = await getDocs(query(collection(firestoreDb, 'conversations'), limit(300)));
-    for (const d of cSnap.docs) {
-      const c = d.data();
-      if (c && c.id) {
-        const existing = cacheStore.getConversationById(c.id);
-        const existingTs = new Date(existing?.last_message_at || existing?.updated_at || existing?.created_at || 0).getTime();
-        const remoteTs = new Date(c.last_message_at || c.updated_at || c.created_at || 0).getTime();
-        if (!existing || remoteTs > existingTs) {
-          cacheStore.setConversation(c);
-        }
-      }
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'conversations');
-  }
-
-  try {
-    const pSnap = await getDocs(query(collection(firestoreDb, 'posts'), orderBy('created_at', 'desc'), limit(100)));
-    for (const d of pSnap.docs) {
-      const p = d.data();
-      if (p && p.id && !cacheStore.getPostById(p.id)) {
-        cacheStore.addPost(p);
-      }
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'posts');
-  }
-
-  try {
-    const sSnap = await getDocs(query(collection(firestoreDb, 'statuses'), orderBy('created_at', 'desc'), limit(100)));
-    const nowMs = Date.now();
-    for (const d of sSnap.docs) {
-      const s = d.data();
-      if (s && s.id) {
-        const createdMs = new Date(s.created_at || 0).getTime();
-        const expiresMs = s.expires_at ? new Date(s.expires_at).getTime() : (createdMs + 24 * 60 * 60 * 1000);
-        if (expiresMs <= nowMs || (nowMs - createdMs >= 24 * 60 * 60 * 1000)) {
-          // Status has expired (>24 hours) - permanently delete from Firestore and cache
-          cacheStore.deleteStatus(s.id);
-          deleteDoc(doc(firestoreDb, 'statuses', String(s.id))).catch(err => {
-            handleFirestoreError(err, OperationType.DELETE, `statuses/${s.id}`);
-          });
-        } else {
-          cacheStore.addStatus(s);
-        }
-      }
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'statuses');
-  }
-
-  try {
-    const frSnap = await getDocs(query(collection(firestoreDb, 'friend_requests'), limit(300)));
-    for (const d of frSnap.docs) {
-      const fr = d.data();
-      if (fr && fr.id && !cacheStore.getFriendRequestById(fr.id)) {
-        cacheStore.setFriendRequest(fr);
-      }
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'friend_requests');
-  }
-
-  try {
-    const mrSnap = await getDocs(query(collection(firestoreDb, 'message_requests'), limit(300)));
-    for (const d of mrSnap.docs) {
-      const mr = d.data();
-      if (mr && mr.id && !cacheStore.getMessageRequestById(mr.id)) {
-        cacheStore.setMessageRequest(mr);
-      }
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'message_requests');
-  }
-
-  try {
-    const stSnap = await getDocs(query(collection(firestoreDb, 'support_tickets'), limit(200)));
-    for (const d of stSnap.docs) {
-      const t = d.data();
-      if (t && t.id && !cacheStore.getSupportTicketById(t.id)) {
-        cacheStore.setSupportTicket(t);
-      }
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'support_tickets');
-  }
-
-  try {
-    const remSnap = await getDocs(query(collection(firestoreDb, 'message_reminders'), limit(200)));
-    for (const d of remSnap.docs) {
-      const r = d.data();
-      if (r && r.id && !cacheStore.getMessageReminderById(r.id)) {
-        cacheStore.setMessageReminder(r);
-      }
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'message_reminders');
-  }
-
-  // Run immediate cleanup of any other expired statuses in cache
   cleanupExpiredStatuses();
   cleanupExpiredViewOnceMedia();
+  return cacheStore.db;
 }
 
 // ---------------- STORAGE SERVICE ----------------
-async function uploadToStorage({ data, mimeType = 'image/jpeg', filename = 'upload.bin', userId = null, visibility = 'public', resourceType = null, viewOnce = false, conversationId = null }) {
-  await ensureInit();
+async function uploadToStorage({
+  data,
+  mimeType = 'image/jpeg',
+  filename = 'upload.bin',
+  userId = null,
+  visibility = 'public',
+  resourceType = null,
+  viewOnce = false,
+  conversationId = null
+}) {
   const fileId = 'file_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex');
 
   let base64Data = data;
@@ -323,9 +54,10 @@ async function uploadToStorage({ data, mimeType = 'image/jpeg', filename = 'uplo
     base64Data = base64Data.replace(/\s+/g, '');
   }
 
-  const byteLength = Buffer.from(base64Data || '', 'base64').length;
+  const buffer = Buffer.from(base64Data || '', 'base64');
+  const byteLength = buffer.length;
 
-  const metadata = {
+  cacheStore.setStorageFile(fileId, {
     id: fileId,
     filename,
     mimeType: detectedMime,
@@ -336,127 +68,35 @@ async function uploadToStorage({ data, mimeType = 'image/jpeg', filename = 'uplo
     viewOnce: Boolean(viewOnce),
     conversationId: conversationId ? String(conversationId) : null,
     createdAt: new Date().toISOString(),
-    data: base64Data
-  };
-
-  // Always store in local cache immediately
-  cacheStore.setStorageFile(fileId, metadata);
-
-  // Attempt cloud sync if accessible
-  if (canUseFirestore() && byteLength <= 700 * 1024) {
-    setDoc(doc(firestoreDb, 'storage_files', fileId), stripUndefined(metadata)).catch(err => {
-      handleFirestoreError(err, OperationType.WRITE, `storage_files/${fileId}`);
-    });
-  }
+    buffer
+  });
 
   const downloadUrl = `/api/storage/files/${fileId}`;
   return { fileId, url: downloadUrl, mimeType: detectedMime, size: byteLength, filename };
 }
 
 async function getStorageFile(fileId) {
-  const cached = cacheStore.getStorageFile(fileId);
-  if (cached && cached.data) {
-    return {
-      ...cached,
-      buffer: Buffer.from(cached.data, 'base64')
-    };
-  }
-
-  await ensureInit();
-  if (!canUseFirestore()) return null;
-
-  try {
-    const snap = await getDoc(doc(firestoreDb, 'storage_files', fileId));
-    if (snap.exists()) {
-      const file = snap.data();
-      if (file.data) {
-        cacheStore.setStorageFile(fileId, file);
-        return { ...file, buffer: Buffer.from(file.data, 'base64') };
-      }
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `storage_files/${fileId}`);
-  }
-  return null;
+  return cacheStore.getStorageFile(fileId);
 }
 
 async function deleteStorageFile(fileId) {
   cacheStore.deleteStorageFile(fileId);
-  await ensureInit();
-  if (canUseFirestore()) {
-    deleteDoc(doc(firestoreDb, 'storage_files', fileId)).catch(err => {
-      handleFirestoreError(err, OperationType.DELETE, `storage_files/${fileId}`);
-    });
-  }
 }
 
 async function markStorageFileViewOnce(fileId, convId) {
   if (!fileId) return;
   const cached = cacheStore.getStorageFile(fileId);
   if (cached) {
-    const updated = {
+    cacheStore.setStorageFile(fileId, {
       ...cached,
       visibility: 'view_once',
       viewOnce: true,
       conversationId: convId ? String(convId) : cached.conversationId || null
-    };
-    cacheStore.setStorageFile(fileId, updated);
-  }
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'storage_files', fileId), stripUndefined({
-      visibility: 'view_once',
-      viewOnce: true,
-      conversationId: convId ? String(convId) : null
-    }), { merge: true }).catch(() => {});
+    });
   }
 }
 
 // ---------------- USERS ----------------
-async function createUser(userData) {
-  const id = userData.id || 'u_' + Date.now() + '_' + crypto.randomBytes(3).toString('hex');
-  const now = new Date().toISOString();
-  const user = {
-    id,
-    nova_id: (userData.novaId || userData.nova_id).trim().toUpperCase(),
-    display_name: (userData.displayName || userData.display_name).trim(),
-    email: userData.email ? String(userData.email).trim() : null,
-    password_hash: userData.passwordHash || userData.password_hash,
-    avatar_color: userData.avatarColor || userData.avatar_color || '#0A84FF',
-    avatar_url: userData.avatarUrl || userData.avatar_url || null,
-    avatar_data: userData.avatarData || userData.avatar_data || null,
-    avatar_mime: userData.avatarMime || userData.avatar_mime || null,
-    bio: userData.bio || '',
-    friends: Array.isArray(userData.friends) ? userData.friends.map(String) : [],
-    following: Array.isArray(userData.following) ? userData.following.map(String) : [],
-    blocked_user_ids: Array.isArray(userData.blockedUserIds || userData.blocked_user_ids) ? (userData.blockedUserIds || userData.blocked_user_ids).map(String) : [],
-    privacy_settings: userData.privacySettings || userData.privacy_settings || {},
-    is_verified: !!userData.isVerified || !!userData.is_verified,
-    is_admin: !!userData.isAdmin || !!userData.is_admin,
-    number_locked: !!userData.numberLocked || !!userData.number_locked,
-    is_banned: !!userData.isBanned || !!userData.is_banned,
-    ban_reason: userData.banReason || userData.ban_reason || null,
-    created_at: userData.createdAt || now,
-    updated_at: userData.updatedAt || now,
-    last_seen: userData.lastSeen || now
-  };
-
-  clearNegativeUserCache(id);
-
-  // 1. Immediately store in local cache
-  cacheStore.setUser(user);
-
-  // 2. Attempt Firestore sync
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'users', id), stripUndefined(user)).catch(err => {
-      handleFirestoreError(err, OperationType.WRITE, `users/${id}`);
-    });
-  }
-
-  return user;
-}
-
 const NEGATIVE_USER_TTL_MS = 10 * 1000;
 const negativeUserCache = new Map();
 
@@ -478,31 +118,51 @@ function clearNegativeUserCache(id) {
   if (id) negativeUserCache.delete(String(id));
 }
 
+async function createUser(userData) {
+  const id = userData.id || 'u_' + Date.now() + '_' + crypto.randomBytes(3).toString('hex');
+  const now = new Date().toISOString();
+  const user = {
+    id,
+    nova_id: (userData.novaId || userData.nova_id).trim().toUpperCase(),
+    display_name: (userData.displayName || userData.display_name).trim(),
+    email: userData.email ? String(userData.email).trim() : null,
+    password_hash: userData.passwordHash || userData.password_hash,
+    avatar_color: userData.avatarColor || userData.avatar_color || '#0A84FF',
+    avatar_url: userData.avatarUrl || userData.avatar_url || null,
+    avatar_data: userData.avatarData || userData.avatar_data || null,
+    avatar_mime: userData.avatarMime || userData.avatar_mime || null,
+    bio: userData.bio || '',
+    friends: Array.isArray(userData.friends) ? userData.friends.map(String) : [],
+    following: Array.isArray(userData.following) ? userData.following.map(String) : [],
+    blocked_user_ids: Array.isArray(userData.blockedUserIds || userData.blocked_user_ids)
+      ? (userData.blockedUserIds || userData.blocked_user_ids).map(String)
+      : [],
+    privacy_settings: userData.privacySettings || userData.privacy_settings || {},
+    is_verified: !!userData.isVerified || !!userData.is_verified,
+    is_admin: !!userData.isAdmin || !!userData.is_admin,
+    number_locked: !!userData.numberLocked || !!userData.number_locked,
+    is_banned: !!userData.isBanned || !!userData.is_banned,
+    ban_reason: userData.banReason || userData.ban_reason || null,
+    created_at: userData.createdAt || now,
+    updated_at: userData.updatedAt || now,
+    last_seen: userData.lastSeen || now
+  };
+
+  clearNegativeUserCache(id);
+  cacheStore.setUser(user);
+  return user;
+}
+
 async function getUserById(id) {
   if (!id) return null;
   const strId = String(id);
-  const cached = cacheStore.getUserById(strId);
-  if (cached) {
-    clearNegativeUserCache(strId);
-    return cached;
-  }
   if (isNegativeUserCached(strId)) return null;
-
-  await ensureInit();
-  if (!canUseFirestore()) return null;
-  try {
-    const snap = await getDoc(doc(firestoreDb, 'users', strId));
-    if (snap.exists()) {
-      const u = snap.data();
-      clearNegativeUserCache(strId);
-      cacheStore.setUser(u);
-      return u;
-    } else {
-      setNegativeUserCache(strId);
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `users/${id}`);
+  const user = cacheStore.getUserById(strId);
+  if (user) {
+    clearNegativeUserCache(strId);
+    return user;
   }
+  setNegativeUserCache(strId);
   return null;
 }
 
@@ -510,103 +170,25 @@ async function getUsersByIds(ids) {
   if (!Array.isArray(ids) || ids.length === 0) return new Map();
   const uniqueIds = Array.from(new Set(ids.filter(Boolean).map(String)));
   const map = new Map();
-  const missing = [];
-
   for (const id of uniqueIds) {
-    const cached = cacheStore.getUserById(id);
-    if (cached) {
-      map.set(id, cached);
-    } else if (!isNegativeUserCached(id)) {
-      missing.push(id);
-    }
+    const u = await getUserById(id);
+    if (u) map.set(id, u);
   }
-
-  if (missing.length > 0) {
-    await Promise.all(missing.map(async (id) => {
-      const u = await getUserById(id);
-      if (u) map.set(id, u);
-    }));
-  }
-
   return map;
 }
 
 async function getUserByNovaId(novaId) {
   if (!novaId) return null;
-  const cached = cacheStore.getUserByNovaId(novaId);
-  if (cached) return cached;
-
-  await ensureInit();
-  if (!canUseFirestore()) return null;
-  const clean = String(novaId).replace(/[\u200B-\u200D\uFEFF]/g, '').trim().toUpperCase();
-  const compact = clean.replace(/[\s()-]/g, '');
-  const candidates = Array.from(new Set([
-    clean,
-    compact,
-    compact.startsWith('+') ? compact : `+${compact}`
-  ].filter(Boolean)));
-  for (const cand of candidates) {
-    try {
-      const q = query(
-        collection(firestoreDb, 'users'),
-        where('nova_id', '==', cand),
-        limit(1)
-      );
-      const snap = await getDocs(q);
-      if (!snap.empty) {
-        const u = snap.docs[0].data();
-        if (u?.id) clearNegativeUserCache(u.id);
-        cacheStore.setUser(u);
-        return u;
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, 'users');
-    }
-  }
-  return null;
+  return cacheStore.getUserByNovaId(novaId);
 }
 
 async function getUserByEmail(email) {
   if (!email) return null;
-  const cached = cacheStore.getUserByEmail(email);
-  if (cached) return cached;
-
-  await ensureInit();
-  if (!canUseFirestore()) return null;
-  const clean = String(email).trim();
-  const candidates = Array.from(new Set([clean, clean.toLowerCase()]));
-  for (const val of candidates) {
-    try {
-      const q = query(
-        collection(firestoreDb, 'users'),
-        where('email', '==', val),
-        limit(1)
-      );
-      const snap = await getDocs(q);
-      if (!snap.empty) {
-        const u = snap.docs[0].data();
-        if (u?.id) clearNegativeUserCache(u.id);
-        cacheStore.setUser(u);
-        return u;
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, 'users');
-    }
-  }
-  return null;
+  return cacheStore.getUserByEmail(email);
 }
 
 async function findLoginCandidates(identifier) {
-  await ensureInit();
-  const list = cacheStore.findLoginCandidates(identifier);
-  if (list.length) return list;
-
-  const raw = String(identifier || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
-  if (!raw) return [];
-  const byEmail = raw.includes('@') ? await getUserByEmail(raw) : null;
-  if (byEmail) return [byEmail];
-  const byNova = await getUserByNovaId(raw);
-  return byNova ? [byNova] : [];
+  return cacheStore.findLoginCandidates(identifier);
 }
 
 async function updateUser(id, updates) {
@@ -615,24 +197,8 @@ async function updateUser(id, updates) {
     if (v !== undefined) mapped[k] = v;
   }
   mapped.updated_at = new Date().toISOString();
-
   if (id) clearNegativeUserCache(id);
-  let updated = cacheStore.updateUser(id, mapped);
-  if (!updated) {
-    const fetched = await getUserById(id);
-    if (fetched) {
-      updated = cacheStore.updateUser(id, mapped);
-    }
-  }
-
-  await ensureInit();
-  if (canUseFirestore() && updated) {
-    setDoc(doc(firestoreDb, 'users', String(id)), stripUndefined(updated), { merge: true }).catch(err => {
-      handleFirestoreError(err, OperationType.WRITE, `users/${id}`);
-    });
-  }
-
-  return updated;
+  return cacheStore.updateUser(id, mapped);
 }
 
 async function getAllUsers(search = '', limitCount = 100) {
@@ -695,7 +261,7 @@ async function getDarkBotCommandReply(content, userId, conversationId) {
   if (command === '.uptime') return `DARK BOT uptime: ${Math.floor(process.uptime())} seconds`;
   if (command === '.self') return `DARK BOT is paired to ${user?.display_name || 'your account'} (${user?.nova_id || 'unknown ID'})`;
   if (command === '.owner') {
-    const admins = (process.env.ADMIN_NOVA_IDS || '').split(',').map(s => s.trim()).filter(Boolean);
+    const admins = (process.env.ADMIN_NOVA_IDS || '').split(',').map((s) => s.trim()).filter(Boolean);
     return admins.length ? `DARK BOT admin: ${admins[0]}` : 'DARK BOT is configured by the server administrator.';
   }
   if (command === '.chatjid') return conv ? `Chat JID: ${conv.id}` : 'Chat context unavailable.';
@@ -712,7 +278,7 @@ async function getDarkBotCommandReply(content, userId, conversationId) {
   }
   if (command === '.unblock') {
     if (!target) return 'Use .unblock <DARK-CHAT-ID>';
-    await updateUser(userId, { blocked_user_ids: (user.blocked_user_ids || []).filter(id => String(id) !== String(target.id)) });
+    await updateUser(userId, { blocked_user_ids: (user.blocked_user_ids || []).filter((id) => String(id) !== String(target.id)) });
     return `${target.display_name} has been unblocked.`;
   }
   if (['.promote', '.demote', '.kick'].includes(command)) {
@@ -785,14 +351,8 @@ async function getDarkPairReply(content, userId) {
 }
 
 async function deleteUser(id) {
-  negativeUserCache.add(String(id));
+  setNegativeUserCache(id);
   cacheStore.deleteUser(id);
-  await ensureInit();
-  if (firestoreDb && firebaseAuth?.currentUser) {
-    deleteDoc(doc(firestoreDb, 'users', String(id))).catch(err => {
-      handleFirestoreError(err, OperationType.DELETE, `users/${id}`);
-    });
-  }
   return true;
 }
 
@@ -809,8 +369,8 @@ async function createConversation(data) {
     owner_id: data.ownerId || data.owner_id || null,
     is_verified: Boolean(data.isVerified || data.is_verified),
     invite_code: data.inviteCode || data.invite_code || null,
-    member_ids: data.memberIds || data.member_ids || [],
-    members: data.members || {},
+    member_ids: Array.isArray(data.memberIds || data.member_ids) ? [...(data.memberIds || data.member_ids)].map(String) : [],
+    members: data.members ? { ...data.members } : {},
     ...managementDefaults(data),
     last_message: null,
     last_message_at: null,
@@ -822,88 +382,40 @@ async function createConversation(data) {
     created_at: now
   };
 
-  if (conv.owner_id && !conv.member_ids.includes(conv.owner_id)) {
-    conv.member_ids.push(conv.owner_id);
-    conv.members[conv.owner_id] = { role: 'owner', joined_at: now };
+  if (conv.owner_id && !conv.member_ids.includes(String(conv.owner_id))) {
+    conv.member_ids.push(String(conv.owner_id));
+    conv.members[String(conv.owner_id)] = { role: 'owner', joined_at: now };
   }
 
   cacheStore.setConversation(conv);
-
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'conversations', id), stripUndefined(conv)).catch(err => {
-      handleFirestoreError(err, OperationType.WRITE, `conversations/${id}`);
-    });
-  }
-
   return conv;
 }
 
 async function getConversationById(id) {
   if (!id) return null;
-  const cached = cacheStore.getConversationById(id);
-  if (cached) return cached;
-
-  await ensureInit();
-  if (!canUseFirestore()) return null;
-  try {
-    const snap = await getDoc(doc(firestoreDb, 'conversations', String(id)));
-    if (snap.exists()) {
-      const c = snap.data();
-      cacheStore.setConversation(c);
-      return c;
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `conversations/${id}`);
-  }
-  return null;
+  return cacheStore.getConversationById(id);
 }
 
 async function getAllChannels(search = '') {
   const term = String(search || '').trim().toLowerCase();
-  const all = cacheStore.getAllConversations();
-  return all
-    .filter(c => c.type === 'channel')
-    .filter(channel => !term || `${channel.name || ''} ${channel.invite_code || ''}`.toLowerCase().includes(term));
+  const channels = cacheStore.getChannels();
+  return channels.filter(
+    (channel) => !term || `${channel.name || ''} ${channel.invite_code || ''}`.toLowerCase().includes(term)
+  );
 }
 
 async function getConversationsForUser(userId) {
   await ensureDarkPairConversation(userId);
 
-  await ensureInit();
-  if (firestoreDb && firebaseAuth?.currentUser && userId) {
-    try {
-      const q = query(
-        collection(firestoreDb, 'conversations'),
-        where('member_ids', 'array-contains', String(userId))
-      );
-      const snap = await getDocs(q);
-      for (const d of snap.docs) {
-        const c = d.data();
-        if (c && c.id) {
-          const existing = cacheStore.getConversationById(c.id);
-          const existingTs = new Date(existing?.last_message_at || existing?.updated_at || existing?.created_at || 0).getTime();
-          const remoteTs = new Date(c.last_message_at || c.updated_at || c.created_at || 0).getTime();
-          if (!existing || remoteTs > existingTs) {
-            cacheStore.setConversation(c);
-          }
-        }
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, 'conversations');
-    }
-  }
-
-  let list = cacheStore.getAllConversations().filter(c =>
-    (c.member_ids || []).includes(String(userId))
+  const list = cacheStore.getConversationsByUser(userId).filter((c) =>
+    (c.member_ids || []).map(String).includes(String(userId))
   );
 
   const currentUser = await getUserById(userId);
-
   const otherDmIds = [];
   for (const conv of list) {
     if (conv.type === 'dm') {
-      const otherId = (conv.member_ids || []).find(mid => String(mid) !== String(userId));
+      const otherId = (conv.member_ids || []).find((mid) => String(mid) !== String(userId));
       if (otherId) otherDmIds.push(otherId);
     }
   }
@@ -924,16 +436,14 @@ async function getConversationsForUser(userId) {
       conv.unread_count = 0;
     } else if (typeof memberMeta.unread_count === 'number' && memberMeta.unread_count > 0) {
       conv.unread_count = memberMeta.unread_count;
+    } else if (memberMeta.joined_at && new Date(memberMeta.joined_at).getTime() > new Date(conv.last_message_at).getTime()) {
+      conv.unread_count = 0;
     } else {
-      if (memberMeta.joined_at && new Date(memberMeta.joined_at).getTime() > new Date(conv.last_message_at).getTime()) {
-        conv.unread_count = 0;
-      } else {
-        conv.unread_count = Math.max(1, typeof memberMeta.unread_count === 'number' ? memberMeta.unread_count : 1);
-      }
+      conv.unread_count = Math.max(1, typeof memberMeta.unread_count === 'number' ? memberMeta.unread_count : 1);
     }
 
     if (conv.type === 'dm') {
-      const otherId = (conv.member_ids || []).find(mid => String(mid) !== String(userId));
+      const otherId = (conv.member_ids || []).find((mid) => String(mid) !== String(userId));
       if (otherId) {
         const other = dmUsersMap.get(String(otherId));
         if (other) {
@@ -990,62 +500,16 @@ async function ensureDarkPairConversation(userId) {
 async function getConversationByInviteCode(inviteCode) {
   const normalizedCode = String(inviteCode || '').trim().toUpperCase();
   if (!normalizedCode) return null;
-
-  const cached = cacheStore.getAllConversations().find(
-    (c) => String(c.invite_code || '').toUpperCase() === normalizedCode
-  );
-  if (cached) return cached;
-
-  await ensureInit();
-  if (!canUseFirestore()) return null;
-
-  try {
-    const q = query(
-      collection(firestoreDb, 'conversations'),
-      where('invite_code', '==', normalizedCode),
-      limit(1)
-    );
-    const snap = await getDocs(q);
-    if (!snap.empty) {
-      const conv = snap.docs[0].data();
-      if (conv && conv.id) cacheStore.setConversation(conv);
-      return conv;
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'conversations');
-  }
-  return null;
+  return cacheStore.getConversationByInviteCode(normalizedCode);
 }
 
 async function findDmBetween(user1Id, user2Id) {
   const u1 = String(user1Id);
   const u2 = String(user2Id);
-  const all = cacheStore.getAllConversations();
-  for (const c of all) {
-    if (c.type === 'dm' && c.member_ids && c.member_ids.includes(u1) && c.member_ids.includes(u2)) {
+  const convs = cacheStore.getConversationsByUser(u1);
+  for (const c of convs) {
+    if (c.type === 'dm' && c.member_ids && c.member_ids.map(String).includes(u1) && c.member_ids.map(String).includes(u2)) {
       return c;
-    }
-  }
-
-  await ensureInit();
-  if (canUseFirestore()) {
-    try {
-      const q = query(
-        collection(firestoreDb, 'conversations'),
-        where('member_ids', 'array-contains', u1)
-      );
-      const snap = await getDocs(q);
-      for (const d of snap.docs) {
-        const c = d.data();
-        if (c && c.id) {
-          cacheStore.setConversation(c);
-          if (c.type === 'dm' && Array.isArray(c.member_ids) && c.member_ids.includes(u2)) {
-            return c;
-          }
-        }
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, 'conversations');
     }
   }
   return null;
@@ -1053,64 +517,31 @@ async function findDmBetween(user1Id, user2Id) {
 
 async function findNotesForUser(userId) {
   const uid = String(userId);
-  const all = cacheStore.getAllConversations();
-  for (const c of all) {
+  const convs = cacheStore.getConversationsByUser(uid);
+  for (const c of convs) {
     if (c.type === 'notes') {
       const members = c.member_ids || Object.keys(c.members || {});
       if (members.map(String).includes(uid)) return c;
-    }
-  }
-
-  await ensureInit();
-  if (canUseFirestore()) {
-    try {
-      const q = query(
-        collection(firestoreDb, 'conversations'),
-        where('member_ids', 'array-contains', uid)
-      );
-      const snap = await getDocs(q);
-      for (const d of snap.docs) {
-        const c = d.data();
-        if (c && c.id) {
-          cacheStore.setConversation(c);
-          if (c.type === 'notes') return c;
-        }
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, 'conversations');
     }
   }
   return null;
 }
 
 async function updateConversation(id, updates) {
-  const updated = cacheStore.updateConversation(id, updates);
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'conversations', String(id)), stripUndefined(updated || updates), { merge: true }).catch(err => {
-      handleFirestoreError(err, OperationType.UPDATE, `conversations/${id}`);
-    });
-  }
-  return updated;
+  return cacheStore.updateConversation(id, updates);
 }
 
 async function deleteConversation(id) {
   cacheStore.deleteConversation(id);
-  await ensureInit();
-  if (canUseFirestore()) {
-    deleteDoc(doc(firestoreDb, 'conversations', String(id))).catch(err => {
-      handleFirestoreError(err, OperationType.DELETE, `conversations/${id}`);
-    });
-  }
   return true;
 }
 
 async function addConversationMember(convId, userId, role = 'member') {
   const conv = await getConversationById(convId);
   if (!conv) return null;
-  const memberIds = conv.member_ids || [];
+  const memberIds = Array.isArray(conv.member_ids) ? [...conv.member_ids] : [];
   if (!memberIds.includes(String(userId))) memberIds.push(String(userId));
-  const members = conv.members || {};
+  const members = { ...(conv.members || {}) };
   members[String(userId)] = { role, joined_at: new Date().toISOString() };
   await updateConversation(convId, { member_ids: memberIds, members });
   return true;
@@ -1119,7 +550,7 @@ async function addConversationMember(convId, userId, role = 'member') {
 async function removeConversationMember(convId, userId) {
   const conv = await getConversationById(convId);
   if (!conv) return false;
-  const memberIds = (conv.member_ids || []).filter(id => id !== String(userId));
+  const memberIds = (conv.member_ids || []).filter((id) => String(id) !== String(userId));
   const members = { ...(conv.members || {}) };
   delete members[String(userId)];
   await updateConversation(convId, { member_ids: memberIds, members });
@@ -1152,7 +583,7 @@ async function getConversationMembers(convId) {
 }
 
 // ---------------- MESSAGES ----------------
-const viewOnceMediaTokens = new Map(); // token -> { fileId, userId, convId, messageId, expiresAt, kind }
+const viewOnceMediaTokens = new Map();
 const viewOnceInflight = new Set();
 
 function issueViewOnceMediaToken({ fileId, userId, convId, messageId, kind }) {
@@ -1184,7 +615,6 @@ function verifyViewOnceMediaToken(token, fileId, userId) {
   if (userId && String(entry.userId) !== String(userId)) {
     return { ok: false, status: 403, error: 'Not authorized for this View Once media' };
   }
-  // Single fetch for images/files; range streaming allowed during short window for audio/video
   const isStreamable = entry.kind === 'video' || entry.kind === 'audio' || entry.kind === 'voice';
   if (!isStreamable && entry.used) {
     return { ok: false, status: 410, error: 'This View Once media has already been viewed' };
@@ -1213,13 +643,14 @@ function sanitizeMessageForViewer(msg, viewerUserId) {
   const consumedCount = Object.keys(consumedMap).length;
   const expiredByTime = Boolean(copy.view_once_expires_at && new Date(copy.view_once_expires_at).getTime() <= Date.now());
   const consumedByMe = Boolean(uid && consumedMap[uid]);
-  const consumed = isSender ? (consumedCount > 0 || Boolean(copy.view_once_expired_global)) : (consumedByMe || Boolean(copy.view_once_expired_global) || expiredByTime);
+  const consumed = isSender
+    ? (consumedCount > 0 || Boolean(copy.view_once_expired_global))
+    : (consumedByMe || Boolean(copy.view_once_expired_global) || expiredByTime);
 
   copy.view_once_kind = copy.media_type || (copy.code_snippet ? 'code' : 'text');
   copy.view_once_consumed = consumed;
   copy.view_once_consumed_count = consumedCount;
   copy.view_once_expired = Boolean(copy.view_once_expired_global || expiredByTime);
-  // Never expose unconsumed or consumed secret View Once payloads in list/sync responses
   copy.content = null;
   copy.media_url = null;
   copy.media_data = null;
@@ -1388,21 +819,6 @@ async function createMessage(convId, msgData) {
     members
   });
 
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'conversations', String(convId), 'messages', id), stripUndefined(message)).catch(err => {
-      handleFirestoreError(err, OperationType.WRITE, `conversations/${convId}/messages/${id}`);
-    });
-    setDoc(doc(firestoreDb, 'conversations', String(convId)), stripUndefined({
-      last_message: preview,
-      last_message_at: now,
-      last_sender_id: message.sender_id,
-      members
-    }), { merge: true }).catch(err => {
-      handleFirestoreError(err, OperationType.UPDATE, `conversations/${convId}`);
-    });
-  }
-
   return message;
 }
 
@@ -1541,53 +957,21 @@ setInterval(() => {
 }, 5 * 60 * 1000).unref();
 
 async function getMessages(convId, { limitCount = 50, beforeTime = null, userId = null } = {}) {
-  await ensureInit();
-  if (firestoreDb && firebaseAuth?.currentUser && convId) {
-    try {
-      let q;
-      if (beforeTime) {
-        q = query(
-          collection(firestoreDb, 'conversations', String(convId), 'messages'),
-          where('created_at', '<', String(beforeTime)),
-          orderBy('created_at', 'desc'),
-          limit(limitCount)
-        );
-      } else {
-        q = query(
-          collection(firestoreDb, 'conversations', String(convId), 'messages'),
-          orderBy('created_at', 'desc'),
-          limit(limitCount)
-        );
-      }
-      const snap = await getDocs(q);
-      if (!snap.empty) {
-        for (const d of snap.docs) {
-          const data = d.data();
-          if (data && data.id && !cacheStore.getMessageById(convId, data.id)) {
-            cacheStore.addMessage(convId, data);
-          }
-        }
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, `conversations/${convId}/messages`);
-    }
-  }
-
   let msgs = cacheStore.getMessages(convId);
 
   if (userId) {
-    msgs = msgs.filter(m => !(m.hidden_by || []).includes(String(userId)));
+    msgs = msgs.filter((m) => !(m.hidden_by || []).includes(String(userId)));
   }
 
   if (beforeTime) {
     const beforeMs = new Date(beforeTime).getTime();
-    msgs = msgs.filter(m => new Date(m.created_at).getTime() < beforeMs);
+    msgs = msgs.filter((m) => new Date(m.created_at).getTime() < beforeMs);
   }
 
   msgs.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
   msgs = msgs.slice(0, limitCount);
 
-  const senderIds = msgs.map(m => m.sender_id).filter(Boolean);
+  const senderIds = msgs.map((m) => m.sender_id).filter(Boolean);
   const sendersMap = await getUsersByIds(senderIds);
 
   const sanitized = [];
@@ -1607,45 +991,11 @@ async function getMessages(convId, { limitCount = 50, beforeTime = null, userId 
 
 async function getMessageById(convId, messageId) {
   if (!messageId) return null;
-  let msg = cacheStore.getMessageById(convId, messageId);
-  if (msg) return msg;
-  await ensureInit();
-  if (canUseFirestore() && convId) {
-    try {
-      const snap = await getDoc(doc(firestoreDb, 'conversations', String(convId), 'messages', String(messageId)));
-      if (snap.exists()) {
-        const data = snap.data();
-        cacheStore.addMessage(convId, data);
-        return data;
-      }
-    } catch (err) {
-      try {
-        const q = query(
-          collection(firestoreDb, 'conversations', String(convId), 'messages'),
-          where('id', '==', String(messageId)),
-          limit(1)
-        );
-        const qSnap = await getDocs(q);
-        if (!qSnap.empty) {
-          const data = qSnap.docs[0].data();
-          cacheStore.addMessage(convId, data);
-          return data;
-        }
-      } catch (e2) {}
-    }
-  }
-  return null;
+  return cacheStore.getMessageById(convId, messageId);
 }
 
 async function updateMessage(convId, messageId, updates) {
-  const updated = cacheStore.updateMessage(convId, messageId, updates);
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'conversations', String(convId), 'messages', String(messageId)), stripUndefined(updated || updates), { merge: true }).catch(err => {
-      handleFirestoreError(err, OperationType.UPDATE, `conversations/${convId}/messages/${messageId}`);
-    });
-  }
-  return updated;
+  return cacheStore.updateMessage(convId, messageId, updates);
 }
 
 async function markConversationRead(convId, readerUserId) {
@@ -1665,26 +1015,11 @@ async function markConversationRead(convId, readerUserId) {
 
   const msgs = cacheStore.getMessages(convId);
   const messageIds = msgs
-    .filter(m => String(m.sender_id) !== uid && !m.read_at)
-    .map(m => m.id);
+    .filter((m) => String(m.sender_id) !== uid && !m.read_at)
+    .map((m) => m.id);
 
   for (const id of messageIds) {
     cacheStore.updateMessage(convId, id, { read_at: readAt });
-  }
-
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'conversations', String(convId)), {
-      members: {
-        [uid]: {
-          last_read_at: readAt,
-          unread_count: 0,
-          marked_unread: false
-        }
-      }
-    }, { merge: true }).catch(err => {
-      handleFirestoreError(err, OperationType.UPDATE, `conversations/${convId}`);
-    });
   }
 
   return { messageIds, readAt };
@@ -1703,19 +1038,6 @@ async function markConversationUnread(convId, userId) {
     marked_unread: true
   };
   cacheStore.updateConversation(convId, { members });
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'conversations', String(convId)), {
-      members: {
-        [uid]: {
-          unread_count: nextCount,
-          marked_unread: true
-        }
-      }
-    }, { merge: true }).catch(err => {
-      handleFirestoreError(err, OperationType.UPDATE, `conversations/${convId}`);
-    });
-  }
   return { unreadCount: nextCount, markedUnread: true };
 }
 
@@ -1757,7 +1079,7 @@ async function searchMessagesFiltered({ userId, conversationId = null, q = '', f
       convs = [c];
     }
   } else {
-    convs = cacheStore.getAllConversations().filter((c) => (c.member_ids || []).map(String).includes(uid));
+    convs = cacheStore.getConversationsByUser(uid).filter((c) => (c.member_ids || []).map(String).includes(uid));
   }
 
   const hits = [];
@@ -1838,7 +1160,6 @@ async function searchMessages(convId, queryText) {
 async function createStatus({ userId, content, bgColor, mediaUrl, mediaType, mediaMime }) {
   const id = 's_' + Date.now() + '_' + crypto.randomBytes(3).toString('hex');
   const now = new Date();
-  // Status expires automatically and permanently after exactly 24 hours
   const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
   const status = {
     id,
@@ -1855,71 +1176,25 @@ async function createStatus({ userId, content, bgColor, mediaUrl, mediaType, med
   };
 
   cacheStore.addStatus(status);
-
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'statuses', id), stripUndefined(status)).catch(err => {
-      handleFirestoreError(err, OperationType.WRITE, `statuses/${id}`);
-    });
-  }
-
   return status;
 }
 
 async function getActiveStatuses(viewerUserId) {
-  await ensureInit();
   const nowMs = Date.now();
-  if (canUseFirestore()) {
-    try {
-      const snap = await getDocs(query(
-        collection(firestoreDb, 'statuses'),
-        orderBy('created_at', 'desc'),
-        limit(100)
-      ));
-      if (!snap.empty) {
-        for (const d of snap.docs) {
-          const s = d.data();
-          if (s && s.id) {
-            const createdMs = new Date(s.created_at || 0).getTime();
-            const expiresMs = s.expires_at ? new Date(s.expires_at).getTime() : (createdMs + 24 * 60 * 60 * 1000);
-            if (expiresMs <= nowMs || (nowMs - createdMs >= 24 * 60 * 60 * 1000)) {
-              // Permanently delete expired status (>24h) from Firestore and cache
-              cacheStore.deleteStatus(s.id);
-              deleteDoc(doc(firestoreDb, 'statuses', String(s.id))).catch(err => {
-                handleFirestoreError(err, OperationType.DELETE, `statuses/${s.id}`);
-              });
-            } else {
-              cacheStore.addStatus(s);
-            }
-          }
-        }
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, 'statuses');
-    }
-  }
-
   const all = cacheStore.getStatuses();
   const active = [];
 
-  const statusUserIds = all.map(s => s.user_id).filter(Boolean);
+  const statusUserIds = all.map((s) => s.user_id).filter(Boolean);
   const statusAuthorsMap = await getUsersByIds(statusUserIds);
 
   for (const s of all) {
     const createdMs = new Date(s.created_at || 0).getTime();
     const expiresMs = s.expires_at ? new Date(s.expires_at).getTime() : (createdMs + 24 * 60 * 60 * 1000);
     if (expiresMs <= nowMs || (nowMs - createdMs >= 24 * 60 * 60 * 1000)) {
-      // Auto-delete permanently after 24 hours
       cacheStore.deleteStatus(s.id);
-      if (canUseFirestore()) {
-        deleteDoc(doc(firestoreDb, 'statuses', String(s.id))).catch(err => {
-          handleFirestoreError(err, OperationType.DELETE, `statuses/${s.id}`);
-        });
-      }
       continue;
     }
 
-    // Strict Status Privacy: only accepted friends (and the author) can view status updates
     if (!(await canViewUserStatus(viewerUserId, s.user_id))) {
       continue;
     }
@@ -1957,14 +1232,6 @@ async function markStatusViewed(statusId, viewerUserId) {
   if (!viewers.includes(String(viewerUserId))) {
     viewers.push(String(viewerUserId));
     cacheStore.updateStatus(statusId, { viewers });
-    await ensureInit();
-    if (canUseFirestore()) {
-      setDoc(doc(firestoreDb, 'statuses', String(statusId)), {
-        viewers
-      }, { merge: true }).catch(err => {
-        handleFirestoreError(err, OperationType.UPDATE, `statuses/${statusId}`);
-      });
-    }
   }
   return true;
 }
@@ -1974,18 +1241,9 @@ async function deleteStatus(statusId, userId, isAdmin = false) {
   if (!s) return false;
   if (!isAdmin && String(s.user_id) !== String(userId)) return false;
   cacheStore.deleteStatus(statusId);
-  await ensureInit();
-  if (canUseFirestore()) {
-    deleteDoc(doc(firestoreDb, 'statuses', String(statusId))).catch(err => {
-      handleFirestoreError(err, OperationType.DELETE, `statuses/${statusId}`);
-    });
-  }
-  // If attached media exists in storage, clean it up
   if (s.media_url && typeof s.media_url === 'string' && s.media_url.includes('/api/storage/files/')) {
     const fileId = s.media_url.split('/api/storage/files/')[1]?.split('?')[0];
-    if (fileId) {
-      deleteStorageFile(fileId).catch(() => {});
-    }
+    if (fileId) deleteStorageFile(fileId).catch(() => {});
   }
   return true;
 }
@@ -1999,21 +1257,17 @@ async function cleanupExpiredStatuses() {
     const expiresMs = s.expires_at ? new Date(s.expires_at).getTime() : (createdMs + 24 * 60 * 60 * 1000);
     if (expiresMs <= nowMs || (nowMs - createdMs >= 24 * 60 * 60 * 1000)) {
       cacheStore.deleteStatus(s.id);
-      if (canUseFirestore()) {
-        deleteDoc(doc(firestoreDb, 'statuses', String(s.id))).catch(err => {
-          handleFirestoreError(err, OperationType.DELETE, `statuses/${s.id}`);
-        });
-      }
       count++;
     }
   }
   if (count > 0) {
-    console.log(`🧹 Cleaned up and permanently deleted ${count} expired statuses (>24h).`);
+    console.log(`🧹 Cleaned up ${count} expired statuses (>24h).`);
   }
 }
 
-// Clean up expired statuses periodically every 60 seconds
-setInterval(cleanupExpiredStatuses, 60 * 1000).unref();
+setInterval(() => {
+  cleanupExpiredStatuses().catch(() => {});
+}, 60 * 1000).unref();
 
 async function reactToStatus(statusId, userId, emoji) {
   const s = cacheStore.getStatusById(statusId);
@@ -2024,12 +1278,6 @@ async function reactToStatus(statusId, userId, emoji) {
   if (reactions[String(userId)] === clean) delete reactions[String(userId)];
   else reactions[String(userId)] = clean;
   cacheStore.updateStatus(statusId, { reactions });
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'statuses', String(statusId)), { reactions }, { merge: true }).catch(err => {
-      handleFirestoreError(err, OperationType.UPDATE, `statuses/${statusId}`);
-    });
-  }
   return {
     reactions,
     reaction_count: Object.keys(reactions).length,
@@ -2123,13 +1371,6 @@ async function createPost({ userId, caption, imageUrl, imageMime, mediaItems = [
 
   cacheStore.addPost(post);
 
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'posts', id), stripUndefined(post)).catch(err => {
-      handleFirestoreError(err, OperationType.WRITE, `posts/${id}`);
-    });
-  }
-
   const author = await getUserById(userId);
   return {
     ...post,
@@ -2149,33 +1390,11 @@ async function createPost({ userId, caption, imageUrl, imageMime, mediaItems = [
 }
 
 async function getPosts(currentUserId, limitCount = 50, feedType = 'for-you') {
-  await ensureInit();
-  if (firestoreDb && firebaseAuth?.currentUser) {
-    try {
-      const snap = await getDocs(query(
-        collection(firestoreDb, 'posts'),
-        orderBy('created_at', 'desc'),
-        limit(limitCount)
-      ));
-      if (!snap.empty) {
-        for (const d of snap.docs) {
-          const p = d.data();
-          if (p && p.id && !cacheStore.getPostById(p.id)) {
-            cacheStore.addPost(p);
-          }
-        }
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, 'posts');
-    }
-  }
-
   let followingSet = null;
   if (feedType === 'following' && currentUserId) {
     const me = await getUserById(currentUserId);
     const list = Array.isArray(me?.following) ? me.following.map(String) : [];
     followingSet = new Set(list);
-    // User always sees their own posts in following feed as well
     followingSet.add(String(currentUserId));
   }
 
@@ -2184,9 +1403,7 @@ async function getPosts(currentUserId, limitCount = 50, feedType = 'for-you') {
 
   const neededUserIds = [];
   for (const p of all) {
-    if (followingSet && !followingSet.has(String(p.user_id))) {
-      continue;
-    }
+    if (followingSet && !followingSet.has(String(p.user_id))) continue;
     if (p.user_id) neededUserIds.push(p.user_id);
     if (p.quote_post_id) {
       const qp = cacheStore.getPostById(p.quote_post_id);
@@ -2198,9 +1415,7 @@ async function getPosts(currentUserId, limitCount = 50, feedType = 'for-you') {
   const postAuthorsMap = await getUsersByIds(neededUserIds);
 
   for (const p of all) {
-    if (followingSet && !followingSet.has(String(p.user_id))) {
-      continue;
-    }
+    if (followingSet && !followingSet.has(String(p.user_id))) continue;
     const author = postAuthorsMap.get(String(p.user_id));
     let quotePost = p.quote_post || null;
     if (p.quote_post_id) {
@@ -2270,19 +1485,7 @@ async function getPosts(currentUserId, limitCount = 50, feedType = 'for-you') {
 }
 
 async function getPostDetails(postId, currentUserId) {
-  await ensureInit();
-  let p = cacheStore.getPostById(postId);
-  if (!p && canUseFirestore()) {
-    try {
-      const snap = await getDoc(doc(firestoreDb, 'posts', String(postId)));
-      if (snap.exists()) {
-        p = snap.data();
-        cacheStore.addPost(p);
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.GET, `posts/${postId}`);
-    }
-  }
+  const p = cacheStore.getPostById(postId);
   if (!p) return null;
   const author = await getUserById(p.user_id);
   let quotePost = p.quote_post || null;
@@ -2354,12 +1557,6 @@ async function deletePost(postId, userId, allowAdmin = false) {
   if (!p) return false;
   if (!allowAdmin && p.user_id !== String(userId)) return false;
   cacheStore.deletePost(postId);
-  await ensureInit();
-  if (canUseFirestore()) {
-    deleteDoc(doc(firestoreDb, 'posts', String(postId))).catch(err => {
-      handleFirestoreError(err, OperationType.DELETE, `posts/${postId}`);
-    });
-  }
   return true;
 }
 
@@ -2369,19 +1566,8 @@ async function togglePostLike(postId, userId) {
   const likes = p.likes || [];
   const uid = String(userId);
   const liked = likes.includes(uid);
-  let nextLikes = [];
-  if (liked) {
-    nextLikes = likes.filter(id => id !== uid);
-  } else {
-    nextLikes = [...likes, uid];
-  }
+  const nextLikes = liked ? likes.filter((id) => id !== uid) : [...likes, uid];
   cacheStore.updatePost(postId, { likes: nextLikes });
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'posts', String(postId)), { likes: nextLikes }, { merge: true }).catch(err => {
-      handleFirestoreError(err, OperationType.UPDATE, `posts/${postId}`);
-    });
-  }
   return { liked: !liked, likeCount: nextLikes.length };
 }
 
@@ -2391,19 +1577,8 @@ async function togglePostRepost(postId, userId) {
   const reposts = p.reposts || [];
   const uid = String(userId);
   const reposted = reposts.includes(uid);
-  let nextReposts = [];
-  if (reposted) {
-    nextReposts = reposts.filter(id => id !== uid);
-  } else {
-    nextReposts = [...reposts, uid];
-  }
+  const nextReposts = reposted ? reposts.filter((id) => id !== uid) : [...reposts, uid];
   cacheStore.updatePost(postId, { reposts: nextReposts });
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'posts', String(postId)), { reposts: nextReposts }, { merge: true }).catch(err => {
-      handleFirestoreError(err, OperationType.UPDATE, `posts/${postId}`);
-    });
-  }
   return { reposted: !reposted, repostCount: nextReposts.length };
 }
 
@@ -2413,19 +1588,8 @@ async function togglePostBookmark(postId, userId) {
   const bookmarks = p.bookmarks || [];
   const uid = String(userId);
   const bookmarked = bookmarks.includes(uid);
-  let nextBookmarks = [];
-  if (bookmarked) {
-    nextBookmarks = bookmarks.filter(id => id !== uid);
-  } else {
-    nextBookmarks = [...bookmarks, uid];
-  }
+  const nextBookmarks = bookmarked ? bookmarks.filter((id) => id !== uid) : [...bookmarks, uid];
   cacheStore.updatePost(postId, { bookmarks: nextBookmarks });
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'posts', String(postId)), { bookmarks: nextBookmarks }, { merge: true }).catch(err => {
-      handleFirestoreError(err, OperationType.UPDATE, `posts/${postId}`);
-    });
-  }
   return { bookmarked: !bookmarked, bookmarkCount: nextBookmarks.length };
 }
 
@@ -2437,12 +1601,7 @@ async function toggleFollowUser(currentUserId, targetUserId) {
   if (!user) return { following: false };
   const currentList = Array.isArray(user.following) ? user.following.map(String) : [];
   const isFollowing = currentList.includes(tid);
-  let nextList;
-  if (isFollowing) {
-    nextList = currentList.filter(id => id !== tid);
-  } else {
-    nextList = [...currentList, tid];
-  }
+  const nextList = isFollowing ? currentList.filter((id) => id !== tid) : [...currentList, tid];
   await updateUser(uid, { following: nextList });
   return { following: !isFollowing, followingCount: nextList.length };
 }
@@ -2466,16 +1625,6 @@ async function addPostComment(postId, { userId, content }) {
     cacheStore.updatePost(postId, { comment_count: newCommentCount });
   }
 
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'posts', String(postId), 'comments', commentId), stripUndefined(comment)).catch(err => {
-      handleFirestoreError(err, OperationType.WRITE, `posts/${postId}/comments/${commentId}`);
-    });
-    setDoc(doc(firestoreDb, 'posts', String(postId)), { comment_count: newCommentCount }, { merge: true }).catch(err => {
-      handleFirestoreError(err, OperationType.UPDATE, `posts/${postId}`);
-    });
-  }
-
   const author = await getUserById(userId);
   return {
     ...comment,
@@ -2487,29 +1636,10 @@ async function addPostComment(postId, { userId, content }) {
 }
 
 async function getPostComments(postId) {
-  await ensureInit();
-  if (canUseFirestore()) {
-    try {
-      const snap = await getDocs(query(
-        collection(firestoreDb, 'posts', String(postId), 'comments'),
-        orderBy('created_at', 'asc'),
-        limit(100)
-      ));
-      if (!snap.empty) {
-        for (const d of snap.docs) {
-          const c = d.data();
-          if (c && c.id) cacheStore.addComment(postId, c);
-        }
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, `posts/${postId}/comments`);
-    }
-  }
-
   const comments = cacheStore.getComments(postId);
   const result = [];
   const seenIds = new Set();
-  const commentUserIds = comments.map(c => c.user_id).filter(Boolean);
+  const commentUserIds = comments.map((c) => c.user_id).filter(Boolean);
   const commentAuthorsMap = await getUsersByIds(commentUserIds);
 
   for (const c of comments) {
@@ -2549,7 +1679,7 @@ async function createNotification({ userId, actorId, type, payload = {} }) {
 async function getNotifications(userId, limitCount = 50) {
   const list = cacheStore.getNotifications(userId);
   const result = [];
-  const actorIds = list.map(n => n.actor_id).filter(Boolean);
+  const actorIds = list.map((n) => n.actor_id).filter(Boolean);
   const actorsMap = await getUsersByIds(actorIds);
 
   for (const n of list) {
@@ -2569,7 +1699,7 @@ async function getNotifications(userId, limitCount = 50) {
 
 async function getUnreadNotificationCount(userId) {
   const notifs = await getNotifications(userId);
-  return notifs.filter(n => !n.read_at).length;
+  return notifs.filter((n) => !n.read_at).length;
 }
 
 async function markNotificationsRead(userId, notifId = null) {
@@ -2577,12 +1707,7 @@ async function markNotificationsRead(userId, notifId = null) {
   if (notifId) {
     cacheStore.updateNotification(userId, notifId, { read_at: now });
   } else {
-    const notifs = cacheStore.getNotifications(userId);
-    for (const n of notifs) {
-      if (!n.read_at) {
-        cacheStore.updateNotification(userId, n.id, { read_at: now });
-      }
-    }
+    cacheStore.markAllNotificationsRead(userId, now);
   }
   return true;
 }
@@ -2607,32 +1732,11 @@ async function createCallSession({ id, conversationId, initiatorId, targetUserId
     logged_to_chat: false
   };
   cacheStore.addCallSession(call);
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'call_sessions', callId), stripUndefined(call)).catch(err => {
-      handleFirestoreError(err, OperationType.WRITE, `call_sessions/${callId}`);
-    });
-  }
   return call;
 }
 
 async function getCallSession(callId) {
-  let call = cacheStore.getCallSession(callId);
-  if (call) return call;
-  await ensureInit();
-  if (canUseFirestore()) {
-    try {
-      const snap = await getDoc(doc(firestoreDb, 'call_sessions', String(callId)));
-      if (snap.exists()) {
-        call = snap.data();
-        cacheStore.addCallSession(call);
-        return call;
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.GET, `call_sessions/${callId}`);
-    }
-  }
-  return null;
+  return cacheStore.getCallSession(callId);
 }
 
 async function updateCallSessionState(callId, state, extraUpdates = {}) {
@@ -2679,14 +1783,7 @@ async function updateCallSessionState(callId, state, extraUpdates = {}) {
   }
 
   const updated = cacheStore.updateCallSession(callId, updates);
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'call_sessions', String(callId)), stripUndefined(updated || updates), { merge: true }).catch(err => {
-      handleFirestoreError(err, OperationType.UPDATE, `call_sessions/${callId}`);
-    });
-  }
 
-  // If the call reached a terminal state, log a structured system call event in the conversation
   if (TERMINAL.includes(finalState) && updated && !wasLoggedToChat) {
     const isAnswered = Boolean(updated.answered_at && finalState === 'ended');
     try {
@@ -2735,7 +1832,7 @@ async function joinCallParticipant(callId, participant) {
   const call = await getCallSession(callId);
   if (!call) return null;
   const participants = Array.isArray(call.participants) ? [...call.participants] : [];
-  const idx = participants.findIndex(p => String(p.userId) === String(participant.userId));
+  const idx = participants.findIndex((p) => String(p.userId) === String(participant.userId));
   if (idx >= 0) {
     participants[idx] = { ...participants[idx], ...participant };
   } else {
@@ -2748,87 +1845,25 @@ async function leaveCallParticipant(callId, userId) {
   const call = await getCallSession(callId);
   if (!call) return null;
   const participants = (Array.isArray(call.participants) ? call.participants : []).filter(
-    p => String(p.userId) !== String(userId)
+    (p) => String(p.userId) !== String(userId)
   );
   if (participants.length === 0) {
     return updateCallSessionState(callId, 'ended', { participants: [] });
-  } else {
-    return updateCallSessionState(callId, call.state || 'ongoing', { participants });
   }
+  return updateCallSessionState(callId, call.state || 'ongoing', { participants });
 }
 
 async function getActiveCallForConversation(conversationId) {
   const history = cacheStore.getCallHistory(conversationId);
-  const active = history.find(c =>
-    ['ringing', 'accepted', 'ongoing', 'reconnecting'].includes(c.state) && !c.ended_at
-  );
-  if (active) return active;
-  await ensureInit();
-  if (canUseFirestore()) {
-    try {
-      const q = query(
-        collection(firestoreDb, 'call_sessions'),
-        where('conversation_id', '==', String(conversationId)),
-        limit(5)
-      );
-      const snap = await getDocs(q);
-      for (const d of snap.docs) {
-        const c = d.data();
-        if (['ringing', 'accepted', 'ongoing', 'reconnecting'].includes(c.state) && !c.ended_at) {
-          cacheStore.addCallSession(c);
-          return c;
-        }
-      }
-    } catch {}
-  }
-  return null;
+  return history.find((c) => ['ringing', 'accepted', 'ongoing', 'reconnecting'].includes(c.state) && !c.ended_at) || null;
 }
 
 async function getActiveGroupCall(conversationId) {
   const history = cacheStore.getCallHistory(conversationId);
-  const active = history.find(c =>
-    c.is_group && ['ringing', 'accepted', 'ongoing'].includes(c.state) && !c.ended_at
-  );
-  if (active) return active;
-  await ensureInit();
-  if (canUseFirestore()) {
-    try {
-      const q = query(
-        collection(firestoreDb, 'call_sessions'),
-        where('conversation_id', '==', String(conversationId)),
-        where('is_group', '==', true),
-        limit(5)
-      );
-      const snap = await getDocs(q);
-      for (const d of snap.docs) {
-        const c = d.data();
-        if (['ringing', 'accepted', 'ongoing'].includes(c.state) && !c.ended_at) {
-          cacheStore.addCallSession(c);
-          return c;
-        }
-      }
-    } catch {}
-  }
-  return null;
+  return history.find((c) => c.is_group && ['ringing', 'accepted', 'ongoing'].includes(c.state) && !c.ended_at) || null;
 }
 
 async function getCallHistory(conversationId) {
-  await ensureInit();
-  if (canUseFirestore() && conversationId) {
-    try {
-      const q = query(
-        collection(firestoreDb, 'call_sessions'),
-        where('conversation_id', '==', String(conversationId)),
-        orderBy('started_at', 'desc'),
-        limit(30)
-      );
-      const snap = await getDocs(q);
-      for (const d of snap.docs) {
-        const c = d.data();
-        if (c && c.id) cacheStore.addCallSession(c);
-      }
-    } catch {}
-  }
   const calls = cacheStore.getCallHistory(conversationId);
   calls.sort((a, b) => new Date(b.started_at).getTime() - new Date(a.started_at).getTime());
   return calls.slice(0, 50);
@@ -2837,22 +1872,13 @@ async function getCallHistory(conversationId) {
 async function getAllCallsForUser(userId, limitCount = 150) {
   const uid = String(userId);
   const convs = await getConversationsForUser(uid);
-  const convMap = new Map(convs.map(c => [String(c.id), c]));
+  const convMap = new Map(convs.map((c) => [String(c.id), c]));
 
-  if (canUseFirestore()) {
-    await Promise.allSettled(
-      convs
-        .filter(c => c.type === 'dm' || c.type === 'group')
-        .slice(0, 30)
-        .map(c => getCallHistory(c.id))
-    );
-  }
-
-  const rawCalls = cacheStore.getAllCalls().filter(c => (
+  const rawCalls = cacheStore.getAllCalls().filter((c) => (
     String(c.initiator_id) === uid
     || String(c.target_user_id || '') === uid
     || convMap.has(String(c.conversation_id))
-    || (Array.isArray(c.participants) && c.participants.some(p => String(p.userId) === uid))
+    || (Array.isArray(c.participants) && c.participants.some((p) => String(p.userId) === uid))
   ));
 
   const seen = new Set();
@@ -2967,7 +1993,7 @@ function formatCompactUser(u) {
 async function getFriendsList(userId) {
   const me = await getUserById(userId);
   if (!me) return [];
-  const candidateIds = Array.from(new Set((me.friends || []).map(String))).filter(id => id !== String(userId));
+  const candidateIds = Array.from(new Set((me.friends || []).map(String))).filter((id) => id !== String(userId));
   if (!candidateIds.length) return [];
   const map = await getUsersByIds(candidateIds);
   const friends = [];
@@ -3014,8 +2040,8 @@ async function getFriendshipState(viewerId, targetId) {
   const isBlockedByMe = (viewer?.blocked_user_ids || []).map(String).includes(tid);
   const hasBlockedMe = (target?.blocked_user_ids || []).map(String).includes(uid);
   const allReqs = cacheStore.getAllFriendRequests();
-  const incoming = allReqs.find(r => r.status === 'pending' && String(r.sender_id) === tid && String(r.recipient_id) === uid) || null;
-  const outgoing = allReqs.find(r => r.status === 'pending' && String(r.sender_id) === uid && String(r.recipient_id) === tid) || null;
+  const incoming = allReqs.find((r) => r.status === 'pending' && String(r.sender_id) === tid && String(r.recipient_id) === uid) || null;
+  const outgoing = allReqs.find((r) => r.status === 'pending' && String(r.sender_id) === uid && String(r.recipient_id) === tid) || null;
   let friendshipStatus = 'none';
   if (isFriend) friendshipStatus = 'friends';
   else if (incoming) friendshipStatus = 'incoming_pending';
@@ -3032,37 +2058,19 @@ async function getFriendshipState(viewerId, targetId) {
   };
 }
 
-async function syncFriendRequestDoc(reqObj) {
-  await ensureInit();
-  if (canUseFirestore() && reqObj) {
-    setDoc(doc(firestoreDb, 'friend_requests', String(reqObj.id)), reqObj).catch(err => {
-      handleFirestoreError(err, OperationType.WRITE, `friend_requests/${reqObj.id}`);
-    });
-  }
-}
-
-async function deleteFriendRequestDoc(id) {
-  await ensureInit();
-  if (canUseFirestore()) {
-    deleteDoc(doc(firestoreDb, 'friend_requests', String(id))).catch(err => {
-      handleFirestoreError(err, OperationType.DELETE, `friend_requests/${id}`);
-    });
-  }
-}
-
 async function getFriendRequestsForUser(userId) {
   const uid = String(userId);
   const all = cacheStore.getAllFriendRequests();
-  const incomingRaw = all.filter(r => String(r.recipient_id) === uid && r.status === 'pending');
-  const sentRaw = all.filter(r => String(r.sender_id) === uid && r.status === 'pending');
+  const incomingRaw = all.filter((r) => String(r.recipient_id) === uid && r.status === 'pending');
+  const sentRaw = all.filter((r) => String(r.sender_id) === uid && r.status === 'pending');
   const neededIds = [
-    ...incomingRaw.map(r => r.sender_id),
-    ...sentRaw.map(r => r.recipient_id)
+    ...incomingRaw.map((r) => r.sender_id),
+    ...sentRaw.map((r) => r.recipient_id)
   ];
   const usersMap = await getUsersByIds(neededIds);
 
   const incoming = incomingRaw
-    .map(r => {
+    .map((r) => {
       const sender = usersMap.get(String(r.sender_id));
       if (!sender || sender.is_banned) return null;
       return {
@@ -3079,7 +2087,7 @@ async function getFriendRequestsForUser(userId) {
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
   const sent = sentRaw
-    .map(r => {
+    .map((r) => {
       const recipient = usersMap.get(String(r.recipient_id));
       if (!recipient || recipient.is_banned) return null;
       return {
@@ -3120,11 +2128,11 @@ async function sendFriendRequest(senderId, recipientId) {
     throw createHttpError('You are already friends', 409, 'ALREADY_FRIENDS');
   }
   const all = cacheStore.getAllFriendRequests();
-  const duplicate = all.find(r => r.status === 'pending' && String(r.sender_id) === sid && String(r.recipient_id) === rid);
+  const duplicate = all.find((r) => r.status === 'pending' && String(r.sender_id) === sid && String(r.recipient_id) === rid);
   if (duplicate) {
     throw createHttpError('Friend request already sent', 409, 'DUPLICATE_REQUEST');
   }
-  const reverse = all.find(r => r.status === 'pending' && String(r.sender_id) === rid && String(r.recipient_id) === sid);
+  const reverse = all.find((r) => r.status === 'pending' && String(r.sender_id) === rid && String(r.recipient_id) === sid);
   if (reverse) {
     throw createHttpError('This user has already sent you a friend request. Check your Friends Requests inbox to accept or decline it.', 409, 'REVERSE_PENDING', { reverseRequestId: reverse.id });
   }
@@ -3139,7 +2147,6 @@ async function sendFriendRequest(senderId, recipientId) {
     updated_at: now
   };
   cacheStore.setFriendRequest(reqObj);
-  await syncFriendRequestDoc(reqObj);
 
   const notification = await createNotification({
     userId: rid,
@@ -3183,7 +2190,6 @@ async function acceptFriendRequest(requestId, actorUserId) {
   const now = new Date().toISOString();
   const updatedReq = { ...reqObj, status: 'accepted', updated_at: now };
   cacheStore.setFriendRequest(updatedReq);
-  await syncFriendRequestDoc(updatedReq);
 
   const senderFriends = Array.from(new Set([...(sender.friends || []).map(String), String(recipient.id)]));
   const recipientFriends = Array.from(new Set([...(recipient.friends || []).map(String), String(sender.id)]));
@@ -3192,15 +2198,13 @@ async function acceptFriendRequest(requestId, actorUserId) {
     updateUser(recipient.id, { friends: recipientFriends })
   ]);
 
-  // Clean any stray reverse pending request
   const stray = cacheStore.getAllFriendRequests().filter(
-    r => r.id !== reqObj.id && r.status === 'pending' &&
+    (r) => r.id !== reqObj.id && r.status === 'pending' &&
       ((String(r.sender_id) === String(sender.id) && String(r.recipient_id) === String(recipient.id)) ||
        (String(r.sender_id) === String(recipient.id) && String(r.recipient_id) === String(sender.id)))
   );
   for (const s of stray) {
     cacheStore.deleteFriendRequest(s.id);
-    deleteFriendRequestDoc(s.id).catch(() => {});
   }
 
   const notification = await createNotification({
@@ -3236,7 +2240,6 @@ async function declineFriendRequest(requestId, actorUserId) {
   }
   const updatedReq = { ...reqObj, status: 'declined', updated_at: new Date().toISOString() };
   cacheStore.setFriendRequest(updatedReq);
-  await syncFriendRequestDoc(updatedReq);
   return updatedReq;
 }
 
@@ -3250,7 +2253,6 @@ async function cancelFriendRequest(requestId, actorUserId) {
     throw createHttpError('Only pending friend requests can be cancelled', 400);
   }
   cacheStore.deleteFriendRequest(reqObj.id);
-  await deleteFriendRequestDoc(reqObj.id);
   return reqObj;
 }
 
@@ -3264,7 +2266,6 @@ async function deleteFriendRequest(requestId, actorUserId) {
     throw createHttpError('You are not authorized to delete this friend request', 403);
   }
   cacheStore.deleteFriendRequest(reqObj.id);
-  await deleteFriendRequestDoc(reqObj.id);
   return reqObj;
 }
 
@@ -3275,22 +2276,20 @@ async function removeFriend(actorUserId, friendUserId) {
   const [user, friend] = await Promise.all([getUserById(uid), getUserById(fid)]);
   if (!user) throw createHttpError('User not found', 404);
 
-  const nextUserFriends = (user.friends || []).map(String).filter(id => id !== fid);
+  const nextUserFriends = (user.friends || []).map(String).filter((id) => id !== fid);
   await updateUser(uid, { friends: nextUserFriends });
 
   if (friend) {
-    const nextFriendFriends = (friend.friends || []).map(String).filter(id => id !== uid);
+    const nextFriendFriends = (friend.friends || []).map(String).filter((id) => id !== uid);
     await updateUser(fid, { friends: nextFriendFriends });
   }
 
-  // Clean accepted/declined request entries between them so future requests work cleanly
   const matchingReqs = cacheStore.getAllFriendRequests().filter(
-    r => (String(r.sender_id) === uid && String(r.recipient_id) === fid) ||
+    (r) => (String(r.sender_id) === uid && String(r.recipient_id) === fid) ||
          (String(r.sender_id) === fid && String(r.recipient_id) === uid)
   );
   for (const r of matchingReqs) {
     cacheStore.deleteFriendRequest(r.id);
-    deleteFriendRequestDoc(r.id).catch(() => {});
   }
 
   const [userFriendsCount, friendFriendsCount] = await Promise.all([
@@ -3304,63 +2303,40 @@ async function removeFriend(actorUserId, friendUserId) {
 async function cleanupRelationshipsOnBlock(blockerId, targetId) {
   const bid = String(blockerId);
   const tid = String(targetId);
-  // Remove mutual friendship if present
   const [blocker, target] = await Promise.all([getUserById(bid), getUserById(tid)]);
   if (blocker) {
-    const next = (blocker.friends || []).map(String).filter(id => id !== tid);
+    const next = (blocker.friends || []).map(String).filter((id) => id !== tid);
     if (next.length !== (blocker.friends || []).length) {
       await updateUser(bid, { friends: next });
     }
   }
   if (target) {
-    const next = (target.friends || []).map(String).filter(id => id !== bid);
+    const next = (target.friends || []).map(String).filter((id) => id !== bid);
     if (next.length !== (target.friends || []).length) {
       await updateUser(tid, { friends: next });
     }
   }
 
-  // Remove any friend requests between blocker and target
   const matchingFr = cacheStore.getAllFriendRequests().filter(
-    r => (String(r.sender_id) === bid && String(r.recipient_id) === tid) ||
+    (r) => (String(r.sender_id) === bid && String(r.recipient_id) === tid) ||
          (String(r.sender_id) === tid && String(r.recipient_id) === bid)
   );
   for (const r of matchingFr) {
     cacheStore.deleteFriendRequest(r.id);
-    deleteFriendRequestDoc(r.id).catch(() => {});
   }
 
-  // Remove pending incoming/outgoing message requests between blocker and target
   const matchingMr = cacheStore.getAllMessageRequests().filter(
-    r => r.status === 'pending' && (
+    (r) => r.status === 'pending' && (
       (String(r.sender_id) === bid && String(r.recipient_id) === tid) ||
       (String(r.sender_id) === tid && String(r.recipient_id) === bid)
     )
   );
   for (const mr of matchingMr) {
     cacheStore.deleteMessageRequest(mr.id);
-    deleteMessageRequestDoc(mr.id).catch(() => {});
   }
 }
 
 // ---------------- MESSAGE REQUESTS ----------------
-async function syncMessageRequestDoc(mrObj) {
-  await ensureInit();
-  if (canUseFirestore() && mrObj) {
-    setDoc(doc(firestoreDb, 'message_requests', String(mrObj.id)), mrObj).catch(err => {
-      handleFirestoreError(err, OperationType.WRITE, `message_requests/${mrObj.id}`);
-    });
-  }
-}
-
-async function deleteMessageRequestDoc(id) {
-  await ensureInit();
-  if (canUseFirestore()) {
-    deleteDoc(doc(firestoreDb, 'message_requests', String(id))).catch(err => {
-      handleFirestoreError(err, OperationType.DELETE, `message_requests/${id}`);
-    });
-  }
-}
-
 async function canUsersChatDirectly(senderId, recipientId) {
   const sid = String(senderId);
   const rid = String(recipientId);
@@ -3425,11 +2401,11 @@ async function sendMessageRequest({ senderId, recipientId, content = '', media =
   }
 
   const all = cacheStore.getAllMessageRequests();
-  const duplicatePending = all.find(r => r.status === 'pending' && String(r.sender_id) === sid && String(r.recipient_id) === rid);
+  const duplicatePending = all.find((r) => r.status === 'pending' && String(r.sender_id) === sid && String(r.recipient_id) === rid);
   if (duplicatePending) {
     throw createHttpError('You already have a pending message request to this user.', 409, 'DUPLICATE_MESSAGE_REQUEST');
   }
-  const reversePending = all.find(r => r.status === 'pending' && String(r.sender_id) === rid && String(r.recipient_id) === sid);
+  const reversePending = all.find((r) => r.status === 'pending' && String(r.sender_id) === rid && String(r.recipient_id) === sid);
   if (reversePending) {
     throw createHttpError('This user has already sent you a message request. Check your Message Requests inbox.', 409, 'REVERSE_MESSAGE_REQUEST', {
       reverseRequestId: reversePending.id
@@ -3490,7 +2466,6 @@ async function sendMessageRequest({ senderId, recipientId, content = '', media =
   };
 
   cacheStore.setMessageRequest(mrObj);
-  await syncMessageRequestDoc(mrObj);
 
   const notification = await createNotification({
     userId: rid,
@@ -3520,16 +2495,16 @@ async function sendMessageRequest({ senderId, recipientId, content = '', media =
 async function getMessageRequestsForUser(userId) {
   const uid = String(userId);
   const all = cacheStore.getAllMessageRequests();
-  const incomingRaw = all.filter(r => String(r.recipient_id) === uid && r.status === 'pending');
-  const sentRaw = all.filter(r => String(r.sender_id) === uid && r.status === 'pending');
+  const incomingRaw = all.filter((r) => String(r.recipient_id) === uid && r.status === 'pending');
+  const sentRaw = all.filter((r) => String(r.sender_id) === uid && r.status === 'pending');
   const neededIds = [
-    ...incomingRaw.map(r => r.sender_id),
-    ...sentRaw.map(r => r.recipient_id)
+    ...incomingRaw.map((r) => r.sender_id),
+    ...sentRaw.map((r) => r.recipient_id)
   ];
   const usersMap = await getUsersByIds(neededIds);
 
   const incoming = incomingRaw
-    .map(r => {
+    .map((r) => {
       const sender = usersMap.get(String(r.sender_id));
       if (!sender || sender.is_banned) return null;
       return {
@@ -3548,7 +2523,7 @@ async function getMessageRequestsForUser(userId) {
     .sort((a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime());
 
   const sent = sentRaw
-    .map(r => {
+    .map((r) => {
       const recipient = usersMap.get(String(r.recipient_id));
       if (!recipient || recipient.is_banned) return null;
       return {
@@ -3630,7 +2605,6 @@ async function acceptMessageRequest(requestId, actorUserId) {
     updated_at: now
   };
   cacheStore.setMessageRequest(updatedMr);
-  await syncMessageRequestDoc(updatedMr);
 
   const notification = await createNotification({
     userId: sender.id,
@@ -3665,7 +2639,6 @@ async function declineMessageRequest(requestId, actorUserId) {
     updated_at: new Date().toISOString()
   };
   cacheStore.setMessageRequest(updatedMr);
-  await syncMessageRequestDoc(updatedMr);
   return updatedMr;
 }
 
@@ -3677,7 +2650,6 @@ async function deleteMessageRequest(requestId, actorUserId) {
     throw createHttpError('You are not authorized to delete this message request', 403);
   }
   cacheStore.deleteMessageRequest(mrObj.id);
-  await deleteMessageRequestDoc(mrObj.id);
   return mrObj;
 }
 
@@ -3727,12 +2699,6 @@ async function createSupportTicket({
   };
 
   cacheStore.setSupportTicket(ticket);
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'support_tickets', id), ticket).catch((err) => {
-      handleFirestoreError(err, OperationType.WRITE, `support_tickets/${id}`);
-    });
-  }
   return ticket;
 }
 
@@ -3745,12 +2711,6 @@ async function updateSupportTicket(id, updates) {
     updated_at: new Date().toISOString()
   };
   cacheStore.setSupportTicket(updated);
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'support_tickets', String(id)), updated, { merge: true }).catch((err) => {
-      handleFirestoreError(err, OperationType.UPDATE, `support_tickets/${id}`);
-    });
-  }
   return updated;
 }
 
@@ -3785,20 +2745,6 @@ const DEFAULT_CHAT_FOLDERS = [
 async function getChatFoldersForUser(userId) {
   const uid = String(userId);
   let folders = cacheStore.getChatFolders(uid);
-  if (!folders) {
-    await ensureInit();
-    if (canUseFirestore()) {
-      try {
-        const snap = await getDoc(doc(firestoreDb, 'chat_folders', uid));
-        if (snap.exists() && Array.isArray(snap.data()?.folders)) {
-          folders = snap.data().folders;
-          cacheStore.setChatFolders(uid, folders);
-        }
-      } catch (err) {
-        handleFirestoreError(err, OperationType.GET, `chat_folders/${uid}`);
-      }
-    }
-  }
   if (!folders || !folders.length) {
     folders = DEFAULT_CHAT_FOLDERS.map((f) => ({ ...f, conversationIds: [...f.conversationIds] }));
     cacheStore.setChatFolders(uid, folders);
@@ -3817,12 +2763,6 @@ async function saveChatFoldersForUser(userId, folders) {
     conversationIds: Array.isArray(f.conversationIds) ? Array.from(new Set(f.conversationIds.map(String))) : []
   }));
   cacheStore.setChatFolders(uid, normalized);
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'chat_folders', uid), { user_id: uid, folders: normalized, updated_at: new Date().toISOString() }).catch((err) => {
-      handleFirestoreError(err, OperationType.WRITE, `chat_folders/${uid}`);
-    });
-  }
   return normalized;
 }
 
@@ -3857,12 +2797,6 @@ async function createMessageReminder({ userId, conversationId, remindAt, note = 
     created_at: now
   };
   cacheStore.setMessageReminder(reminder);
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'message_reminders', reminder.id), reminder).catch((err) => {
-      handleFirestoreError(err, OperationType.WRITE, `message_reminders/${reminder.id}`);
-    });
-  }
   return reminder;
 }
 
@@ -3878,12 +2812,6 @@ async function deleteMessageReminder(id, userId) {
   if (!rem) throw createHttpError('Reminder not found', 404);
   if (String(rem.user_id) !== String(userId)) throw createHttpError('Not authorized', 403);
   cacheStore.deleteMessageReminder(id);
-  await ensureInit();
-  if (canUseFirestore()) {
-    deleteDoc(doc(firestoreDb, 'message_reminders', String(id))).catch((err) => {
-      handleFirestoreError(err, OperationType.DELETE, `message_reminders/${id}`);
-    });
-  }
   return true;
 }
 
@@ -3897,9 +2825,6 @@ async function processDueReminders(io) {
 
     const triggeredAt = new Date().toISOString();
     cacheStore.setMessageReminder({ ...rem, triggered_at: triggeredAt });
-    if (canUseFirestore()) {
-      setDoc(doc(firestoreDb, 'message_reminders', String(rem.id)), { triggered_at: triggeredAt }, { merge: true }).catch(() => {});
-    }
 
     const notif = await createNotification({
       userId: rem.user_id,
@@ -3949,41 +2874,11 @@ async function createAiConversation(userId, { title = 'New AI Chat', model = 'gp
     updated_at: now
   };
   cacheStore.setAiConversation(conv);
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'ai_conversations', id), conv).catch((err) => {
-      handleFirestoreError(err, OperationType.WRITE, `ai_conversations/${id}`);
-    });
-  }
   return conv;
 }
 
 async function getAiConversationsForUser(userId, search = '') {
   const uid = String(userId);
-  await ensureInit();
-  if (canUseFirestore()) {
-    try {
-      const q = query(
-        collection(firestoreDb, 'ai_conversations'),
-        where('user_id', '==', uid),
-        limit(100)
-      );
-      const snap = await getDocs(q);
-      for (const d of snap.docs) {
-        const c = d.data();
-        if (c && c.id) {
-          const existing = cacheStore.getAiConversationById(c.id);
-          const remoteTs = new Date(c.updated_at || c.created_at || 0).getTime();
-          const localTs = new Date(existing?.updated_at || existing?.created_at || 0).getTime();
-          if (!existing || remoteTs > localTs) {
-            cacheStore.setAiConversation(c);
-          }
-        }
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, 'ai_conversations');
-    }
-  }
   let list = cacheStore.getAiConversationsByUser(uid);
   const qTerm = String(search || '').trim().toLowerCase();
   if (qTerm) {
@@ -3999,21 +2894,7 @@ async function getAiConversationsForUser(userId, search = '') {
 
 async function getAiConversationById(id, userId = null) {
   if (!id) return null;
-  let conv = cacheStore.getAiConversationById(id);
-  if (!conv) {
-    await ensureInit();
-    if (canUseFirestore()) {
-      try {
-        const snap = await getDoc(doc(firestoreDb, 'ai_conversations', String(id)));
-        if (snap.exists()) {
-          conv = snap.data();
-          cacheStore.setAiConversation(conv);
-        }
-      } catch (err) {
-        handleFirestoreError(err, OperationType.GET, `ai_conversations/${id}`);
-      }
-    }
-  }
+  const conv = cacheStore.getAiConversationById(id);
   if (!conv) return null;
   if (userId !== null && String(conv.user_id) !== String(userId)) return null;
   return conv;
@@ -4042,67 +2923,25 @@ async function updateAiConversation(id, userId, updates = {}) {
   }
   allowed.updated_at = new Date().toISOString();
 
-  const updated = cacheStore.updateAiConversation(id, allowed);
-  await ensureInit();
-  if (canUseFirestore() && updated) {
-    setDoc(doc(firestoreDb, 'ai_conversations', String(id)), updated, { merge: true }).catch((err) => {
-      handleFirestoreError(err, OperationType.WRITE, `ai_conversations/${id}`);
-    });
-  }
-  return updated;
+  return cacheStore.updateAiConversation(id, allowed);
 }
 
 async function deleteAiConversation(id, userId) {
   const conv = await getAiConversationById(id, userId);
   if (!conv) return false;
-  const msgs = cacheStore.getAiMessages(id);
   cacheStore.deleteAiConversation(id);
-  await ensureInit();
-  if (canUseFirestore()) {
-    for (const m of msgs) {
-      deleteDoc(doc(firestoreDb, 'ai_conversations', String(id), 'messages', String(m.id))).catch(() => {});
-    }
-    deleteDoc(doc(firestoreDb, 'ai_conversations', String(id))).catch((err) => {
-      handleFirestoreError(err, OperationType.DELETE, `ai_conversations/${id}`);
-    });
-  }
   return true;
 }
 
 async function clearAiHistoryForUser(userId) {
-  const uid = String(userId);
-  const convs = await getAiConversationsForUser(uid);
-  for (const c of convs) {
-    await deleteAiConversation(c.id, uid);
-  }
+  cacheStore.clearAiConversationsForUser(userId);
   return true;
 }
 
 async function getAiMessages(convId, userId) {
   const conv = await getAiConversationById(convId, userId);
   if (!conv) return null;
-  let msgs = cacheStore.getAiMessages(convId);
-  if (msgs.length === 0) {
-    await ensureInit();
-    if (canUseFirestore()) {
-      try {
-        const q = query(
-          collection(firestoreDb, 'ai_conversations', String(convId), 'messages'),
-          orderBy('created_at', 'asc'),
-          limit(200)
-        );
-        const snap = await getDocs(q);
-        const loaded = snap.docs.map((d) => d.data()).filter(Boolean);
-        if (loaded.length > 0) {
-          cacheStore.setAiMessages(convId, loaded);
-          msgs = loaded;
-        }
-      } catch (err) {
-        handleFirestoreError(err, OperationType.LIST, `ai_conversations/${convId}/messages`);
-      }
-    }
-  }
-  return msgs;
+  return cacheStore.getAiMessages(convId);
 }
 
 async function addAiMessage(convId, userId, msgData) {
@@ -4132,52 +2971,31 @@ async function addAiMessage(convId, userId, msgData) {
     last_message_preview: preview || (message.attachments?.length ? `📎 ${message.attachments.length} attachment(s)` : ''),
     message_count: allMsgs.length
   });
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'ai_conversations', String(convId), 'messages', id), message).catch((err) => {
-      handleFirestoreError(err, OperationType.WRITE, `ai_conversations/${convId}/messages/${id}`);
-    });
-  }
   return message;
 }
 
 async function updateAiMessage(convId, userId, msgId, updates = {}) {
   const conv = await getAiConversationById(convId, userId);
   if (!conv) return null;
-  const updated = cacheStore.updateAiMessage(convId, msgId, {
+  return cacheStore.updateAiMessage(convId, msgId, {
     ...updates,
     updated_at: new Date().toISOString()
   });
-  if (!updated) return null;
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'ai_conversations', String(convId), 'messages', String(msgId)), updated, { merge: true }).catch((err) => {
-      handleFirestoreError(err, OperationType.WRITE, `ai_conversations/${convId}/messages/${msgId}`);
-    });
-  }
-  return updated;
 }
 
 async function truncateAiMessagesFrom(convId, userId, fromMsgId) {
   const conv = await getAiConversationById(convId, userId);
   if (!conv) return false;
-  const removed = cacheStore.deleteAiMessagesFrom(convId, fromMsgId);
+  cacheStore.deleteAiMessagesFrom(convId, fromMsgId);
   const remaining = cacheStore.getAiMessages(convId);
   const last = remaining[remaining.length - 1];
   await updateAiConversation(convId, userId, {
     last_message_preview: last ? String(last.content || '').slice(0, 140) : '',
     message_count: remaining.length
   });
-  await ensureInit();
-  if (canUseFirestore()) {
-    for (const m of removed) {
-      deleteDoc(doc(firestoreDb, 'ai_conversations', String(convId), 'messages', String(m.id))).catch(() => {});
-    }
-  }
   return true;
 }
 
-// AI Workspaces
 async function getOrCreateDefaultAiWorkspace(userId) {
   const uid = String(userId);
   const existing = await getAiWorkspacesForUser(uid);
@@ -4198,61 +3016,16 @@ async function createAiWorkspace(userId, { name = 'Project Workspace' } = {}) {
     updated_at: now
   };
   cacheStore.setAiWorkspace(ws);
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'ai_workspaces', id), ws).catch((err) => {
-      handleFirestoreError(err, OperationType.WRITE, `ai_workspaces/${id}`);
-    });
-  }
   return ws;
 }
 
 async function getAiWorkspacesForUser(userId) {
-  const uid = String(userId);
-  await ensureInit();
-  if (canUseFirestore()) {
-    try {
-      const q = query(
-        collection(firestoreDb, 'ai_workspaces'),
-        where('user_id', '==', uid),
-        limit(30)
-      );
-      const snap = await getDocs(q);
-      for (const d of snap.docs) {
-        const w = d.data();
-        if (w && w.id) {
-          const existing = cacheStore.getAiWorkspaceById(w.id);
-          const remoteTs = new Date(w.updated_at || w.created_at || 0).getTime();
-          const localTs = new Date(existing?.updated_at || existing?.created_at || 0).getTime();
-          if (!existing || remoteTs > localTs) {
-            cacheStore.setAiWorkspace(w);
-          }
-        }
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, 'ai_workspaces');
-    }
-  }
-  return cacheStore.getAiWorkspacesByUser(uid);
+  return cacheStore.getAiWorkspacesByUser(userId);
 }
 
 async function getAiWorkspaceById(id, userId = null) {
   if (!id) return null;
-  let ws = cacheStore.getAiWorkspaceById(id);
-  if (!ws) {
-    await ensureInit();
-    if (canUseFirestore()) {
-      try {
-        const snap = await getDoc(doc(firestoreDb, 'ai_workspaces', String(id)));
-        if (snap.exists()) {
-          ws = snap.data();
-          cacheStore.setAiWorkspace(ws);
-        }
-      } catch (err) {
-        handleFirestoreError(err, OperationType.GET, `ai_workspaces/${id}`);
-      }
-    }
-  }
+  const ws = cacheStore.getAiWorkspaceById(id);
   if (!ws) return null;
   if (userId !== null && String(ws.user_id) !== String(userId)) return null;
   return ws;
@@ -4262,12 +3035,6 @@ async function saveAiWorkspace(ws) {
   if (!ws || !ws.id) return null;
   const updated = { ...ws, updated_at: new Date().toISOString() };
   cacheStore.setAiWorkspace(updated);
-  await ensureInit();
-  if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'ai_workspaces', String(updated.id)), updated, { merge: true }).catch((err) => {
-      handleFirestoreError(err, OperationType.WRITE, `ai_workspaces/${updated.id}`);
-    });
-  }
   return updated;
 }
 
@@ -4275,12 +3042,6 @@ async function deleteAiWorkspace(id, userId) {
   const ws = await getAiWorkspaceById(id, userId);
   if (!ws) return false;
   cacheStore.deleteAiWorkspace(id);
-  await ensureInit();
-  if (canUseFirestore()) {
-    deleteDoc(doc(firestoreDb, 'ai_workspaces', String(id))).catch((err) => {
-      handleFirestoreError(err, OperationType.DELETE, `ai_workspaces/${id}`);
-    });
-  }
   return true;
 }
 

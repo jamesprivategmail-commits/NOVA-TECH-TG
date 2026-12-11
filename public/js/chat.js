@@ -4,6 +4,7 @@ import { pref } from './settings.js';
 import { applyActiveWallpaper, openWallpaperPicker } from './wallpaper.js';
 import { openStickerPicker, saveSentStickerToPack } from './stickers.js';
 import { state, emit, on, markRead, bumpUnread, saveCachedConversations } from './state.js';
+import { getLocalMessages, saveLocalMessages, upsertLocalMessage, deleteLocalMessage } from './localDb.js';
 import { joinConversation, sendMessage as socketSend, sendTyping, markConversationRead } from './socket.js';
 import {
   $, avatar, icon, escapeHtml, formatTime, dayLabel, lastSeenLabel, conversationTitle, conversationIsVerified, verifyBadge,
@@ -545,6 +546,7 @@ export function initChat() {
 
   on('message:new', onIncomingMessage);
   on('message:reaction', onMessageReaction);
+  on('message:updated', onMessageUpdated);
   on('message:view-once-consumed', onViewOnceConsumed);
   on('message:pinned', onMessagePinned);
   on('conversation:updated', onConversationUpdated);
@@ -585,13 +587,31 @@ function openCodeSnippetComposer() {
 function onMessageReaction(payload) {
   if (!payload) return;
   const { conversationId, messageId, reactions, entries } = payload;
-  const conv = state.activeConv;
-  if (!conv || String(conv.id) !== String(conversationId)) return;
-  const list = state.messages[conv.id] || [];
+  const list = state.messages[conversationId] || [];
   const msg = list.find((m) => String(m.id) === String(messageId));
   if (!msg) return;
   msg.reactions = Array.isArray(entries) ? entries : (Array.isArray(reactions) ? reactions : []);
-  renderMessages(false);
+  void upsertLocalMessage(msg);
+  if (state.activeConv && String(state.activeConv.id) === String(conversationId)) {
+    renderMessages(false);
+  }
+}
+
+function onMessageUpdated(payload) {
+  const updated = payload?.message || payload;
+  if (!updated?.id || !updated?.conversation_id) return;
+  const cid = String(updated.conversation_id);
+  const list = state.messages[cid] || [];
+  const idx = list.findIndex((m) => String(m.id) === String(updated.id));
+  if (idx > -1) {
+    list[idx] = { ...list[idx], ...updated };
+    void upsertLocalMessage(list[idx]);
+    if (state.activeConv && String(state.activeConv.id) === cid) {
+      renderMessages(false);
+    }
+  } else {
+    void upsertLocalMessage(updated);
+  }
 }
 
 function onViewOnceConsumed(payload) {
@@ -618,6 +638,7 @@ function onViewOnceConsumed(payload) {
     msg.media_data = null;
     msg.code_snippet = null;
   }
+  void upsertLocalMessage(msg);
   if (state.activeConv?.id === payload.conversationId) {
     renderMessages(false);
   }
@@ -630,6 +651,7 @@ function onMessagePinned(payload) {
   if (!msg) return;
   msg.pinned_at = payload.pinned ? (payload.pinned_at || new Date().toISOString()) : null;
   msg.pinned_by = payload.pinned ? (payload.pinned_by || null) : null;
+  void upsertLocalMessage(msg);
   if (state.activeConv?.id === payload.conversationId) {
     renderMessages(false);
   }
@@ -681,8 +703,15 @@ export async function openConversation(conv, { skipScrollToEnd = false } = {}) {
   checkActiveCallBanner(conv);
   markRead(conv.id);
 
-  // Instant UI: If messages already exist in memory for this chat, render them immediately
-  const cachedMessages = state.messages[conv.id];
+  // Instant UI: Render RAM cache or on-device IndexedDB messages immediately (WhatsApp-style)
+  let cachedMessages = state.messages[conv.id];
+  if (!Array.isArray(cachedMessages) || cachedMessages.length === 0) {
+    const localStored = await getLocalMessages(conv.id).catch(() => []);
+    if (Array.isArray(localStored) && localStored.length > 0 && state.activeConv?.id === conv.id) {
+      state.messages[conv.id] = localStored;
+      cachedMessages = localStored;
+    }
+  }
   if (Array.isArray(cachedMessages) && cachedMessages.length > 0) {
     renderMessages(!skipScrollToEnd);
   } else {
@@ -797,6 +826,7 @@ export async function openConversation(conv, { skipScrollToEnd = false } = {}) {
     api.markConversationRead(conv.id).catch(() => {});
     conv.last_read_at = new Date().toISOString();
     state.hasMore[conv.id] = remoteMessages.length >= 50;
+    void saveLocalMessages(conv.id, state.messages[conv.id], { replace: true });
     renderMessages(!skipScrollToEnd);
     startMessagePolling(conv.id);
   } catch (err) {
@@ -1643,6 +1673,7 @@ function startMessagePolling(conversationId) {
       state.messages[conversationId] = merged;
       const nextKey = merged.map(keyOf).join('|');
       if (previousKey !== nextKey) {
+        void saveLocalMessages(conversationId, merged, { replace: true });
         renderMessages(false);
         if (document.visibilityState === 'visible') {
           markRead(conversationId);
@@ -1676,6 +1707,7 @@ export function onIncomingMessage(msg) {
   if (pendingIdx > -1) list.splice(pendingIdx, 1);
   if (isDuplicate) list[idx] = { ...list[idx], ...msg, _status: 'sent' };
   else list.push({ ...msg, _status: 'sent' });
+  void upsertLocalMessage(isDuplicate ? list[idx] : list[list.length - 1]);
 
   let conv = state.conversations.find((c) => c.id === convId);
   if (conv) {
@@ -1712,10 +1744,12 @@ export function onIncomingMessage(msg) {
   }
 
   if (conv) {
+    saveCachedConversations(state.conversations);
     emit('conversations:changed');
   } else {
     api.conversations().then((res) => {
       state.conversations = res.conversations || [];
+      saveCachedConversations(state.conversations);
       if (!isDuplicate && String(msg.sender_id) !== String(state.me?.id)) {
         bumpUnread(convId);
       }
@@ -2977,8 +3011,11 @@ async function deliverTemp(convId, temp) {
     const exists = list.findIndex((m) => m.id === real.id);
     if (exists > -1) list[exists] = { ...list[exists], ...real };
     else list.push(real);
+    void upsertLocalMessage(real);
     if (ack.assistantMessage && !list.some((m) => m.id === ack.assistantMessage.id)) {
-      list.push({ ...ack.assistantMessage, _status: 'sent' });
+      const assistantCopy = { ...ack.assistantMessage, _status: 'sent' };
+      list.push(assistantCopy);
+      void upsertLocalMessage(assistantCopy);
     }
     if (/^\.(block|unblock)\b/i.test(String(temp._content || '').trim())) {
       try {
@@ -3625,6 +3662,7 @@ async function editMessage(msg) {
     const res = await api.editMessage(conv.id, msg.id, next);
     msg.content = res.message?.content ?? next;
     msg.edited_at = res.message?.edited_at || new Date().toISOString();
+    void upsertLocalMessage(msg);
     renderMessages(false);
   } catch (err) { toast(err.message || 'Could not edit'); }
 }
@@ -3644,9 +3682,11 @@ async function deleteMessage(msg) {
       msg.media_url = null;
       msg.media_data = null;
       msg.code_snippet = null;
+      void upsertLocalMessage(msg);
     } else {
       const i = list.indexOf(msg);
       if (i > -1) list.splice(i, 1);
+      void deleteLocalMessage(msg.id);
     }
     renderMessages(false);
   } catch (err) { toast(err.message || 'Could not delete'); }

@@ -1,6 +1,6 @@
 # Server image for linux/arm64 (Pi, Graviton, etc.)
 # docker buildx build --platform linux/arm64 -f Dockerfile.arm64 -t dark-chat:arm64 --load .
-FROM --platform=$TARGETPLATFORM node:20-bookworm-slim
+FROM --platform=$TARGETPLATFORM node:22-bookworm-slim
 WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN npm install --omit=dev --no-audit --no-fund || npm install --omit=dev --no-audit --no-fund

@@ -1,4 +1,6 @@
 // state.js - single source of truth + tiny event bus
+import { saveLocalConversations, clearLocalDb } from './localDb.js';
+
 const TOKEN_KEY = 'darkchat_token';
 const READ_KEY = 'darkchat_read_at';
 const UNREAD_KEY = 'darkchat_unread';
@@ -69,6 +71,7 @@ export function saveCachedMe(me) {
 export function saveCachedConversations(convs) {
   if (Array.isArray(convs)) {
     writeJson(CONVS_KEY, convs.slice(0, 50));
+    void saveLocalConversations(convs, state.me?.id || null);
   }
 }
 
@@ -134,6 +137,7 @@ export function clearSession() {
     localStorage.removeItem('darkchat_wallpaper_global');
     localStorage.removeItem('darkchat_wallpapers_by_conv');
   } catch { /* ignore */ }
+  void clearLocalDb();
 }
 
 export function markRead(conversationId, timestamp) {

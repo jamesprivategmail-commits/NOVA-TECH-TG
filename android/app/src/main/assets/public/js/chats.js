@@ -2,6 +2,7 @@
 import { api, ApiError } from './api.js';
 import { pref } from './settings.js';
 import { state, emit, on, isUnread, totalUnreadCount, syncAllUnread, saveCachedConversations } from './state.js';
+import { saveLocalKv } from './localDb.js';
 import {
   $, avatar, icon, escapeHtml, timeAgo, formatTime, conversationTitle, conversationAvatarUser, conversationIsVerified, verifyBadge,
   emptyState, errorState, skeletonList, toast, openSheet, closeSheet, confirmSheet, setBusy, fileToDataUrl
@@ -31,6 +32,7 @@ export async function loadFolders() {
     const res = await api.folders();
     if (Array.isArray(res.folders)) {
       state.folders = res.folders;
+      void saveLocalKv('folders', res.folders);
       renderFolderTabs();
       renderChats();
     }

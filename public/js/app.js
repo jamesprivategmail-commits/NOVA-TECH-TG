@@ -1,6 +1,7 @@
 // app.js - boot + router
 import { api } from './api.js';
 import { state, loadToken, saveToken, clearSession, on, off, emit, saveCachedMe, saveCachedConversations } from './state.js';
+import { hydrateFromLocalDb } from './localDb.js';
 import { $, avatar, toast, openSheet, closeSheet } from './ui.js';
 import { connectSocket, disconnectSocket, sendMessage, updateSocketToken } from './socket.js';
 
@@ -298,7 +299,11 @@ async function loadConversations() {
   try {
     await refreshConversations();
   } catch (err) {
-    showChatsError(err.message || 'Network error');
+    if (Array.isArray(state.conversations) && state.conversations.length > 0) {
+      renderChats();
+    } else {
+      showChatsError(err.message || 'Network error');
+    }
   }
 }
 
@@ -306,6 +311,28 @@ async function onSignedIn({ keepTab = false } = {}) {
   ensureModulesInitialized();
   hideAuth();
   renderMeHeader();
+
+  // Hydrate WhatsApp-style local IndexedDB immediately so chats, folders, posts, and statuses appear offline/instantly
+  try {
+    const localSnap = await hydrateFromLocalDb(state.me?.id || null);
+    if ((!state.conversations || !state.conversations.length) && localSnap.conversations.length) {
+      state.conversations = localSnap.conversations;
+      emit('conversations:changed');
+    }
+    if ((!state.folders || !state.folders.length) && localSnap.folders.length) {
+      state.folders = localSnap.folders;
+      renderFolderTabs();
+    }
+    if ((!state.posts || !state.posts.length) && localSnap.posts.length) {
+      state.posts = localSnap.posts;
+      emit('posts:updated');
+    }
+    if ((!state.statuses || !state.statuses.length) && localSnap.statuses.length) {
+      state.statuses = localSnap.statuses;
+      emit('status:changed');
+    }
+  } catch { /* non-fatal */ }
+
   if (!keepTab) {
     showTab('chats');
   }
@@ -677,7 +704,7 @@ async function boot() {
 
 if ('serviceWorker' in navigator && !window.Capacitor?.isNativePlatform?.()) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js?v=24', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/sw.js?v=25', { updateViaCache: 'none' })
       .then((reg) => reg.update().catch(() => {}))
       .catch(() => { /* SW optional */ });
   });

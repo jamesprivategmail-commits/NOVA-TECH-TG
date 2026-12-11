@@ -3,7 +3,7 @@ import { state, saveToken, saveCachedMe, emit } from './state.js';
 
 const FETCH_CREDENTIALS = () => (/^https?:\/\//i.test(BASE) ? 'include' : 'same-origin');
 
-const DEAD_HOST_RE = /vercel\.app|ais-dev-si4qe2vjzzkc5btvtulch6/i;
+const DEAD_HOST_RE = /vercel\.app|ais-dev-si4qe2vjzzkc5btvtulch6|ais-(?:pre|dev)-jx2b63wizd345iali63cad/i;
 
 export function isNativeShell() {
   try {
@@ -74,8 +74,8 @@ export function apiOrigin() {
 export function mediaSrc(url) {
   if (!url) return '';
   let u = String(url);
-  // Normalize old vercel or obsolete host URLs pointing to storage
-  if (/vercel\.app/i.test(u) || /darkchat.*\.app/i.test(u)) {
+  // Normalize old vercel, run.app, or obsolete host URLs pointing to storage
+  if (/vercel\.app|darkchat.*\.app|ais-(?:pre|dev)-.*\.run\.app/i.test(u)) {
     const storageIdx = u.indexOf('/api/storage/files/');
     if (storageIdx !== -1) {
       u = u.slice(storageIdx);
@@ -414,8 +414,13 @@ async function streamSsePost(path, body, { signal = null, onEvent = null } = {},
     let errData = null;
     try { errData = await res.json(); } catch { /* ignore */ }
     const errMessage = (errData && errData.error) || `Request failed (${res.status})`;
-    if (res.status === 401) {
-      emit('auth:expired', {});
+    const outsideLoginGrace = !state.lastLoginAt || (Date.now() - state.lastLoginAt > 8000);
+    if (res.status === 401 && outsideLoginGrace) {
+      const epoch = state.sessionEpoch;
+      const recovered = await verifyOrRecoverSession(epoch);
+      if (recovered === false && epoch === state.sessionEpoch) {
+        emit('auth:expired', {});
+      }
     }
     throw new ApiError(errMessage, res.status, errData);
   }

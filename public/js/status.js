@@ -2,6 +2,7 @@
 import { api, ApiError , mediaSrc} from './api.js';
 import { pref } from './settings.js';
 import { state, emit, on } from './state.js';
+import { saveLocalStatuses } from './localDb.js';
 import { refreshConversations } from './chats.js';
 import {
   $, avatar, icon, escapeHtml, timeAgo, emptyState, errorState, skeletonList, verifyBadge,
@@ -49,6 +50,7 @@ export async function loadStatuses() {
   try {
     const res = await api.statusFeed();
     state.statuses = res.statuses || [];
+    void saveLocalStatuses(state.statuses);
     renderStatus();
   } catch (err) {
     if (!state.statuses || !state.statuses.length) {

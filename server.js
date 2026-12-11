@@ -5,7 +5,7 @@ const cors = require('cors');
 const path = require('path');
 const { Server } = require('socket.io');
 
-const { ensureInit, isFirestoreActive } = require('./db/firebase');
+const { ensureInit } = require('./db/firebase');
 const { flushSave, saveStoreSync } = require('./db/cacheStore');
 const authRoutes = require('./routes/auth');
 const conversationRoutes = require('./routes/conversations');
@@ -76,13 +76,12 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/ai', aiRoutes);
 
 app.get('/api/health', (req, res) => {
-  const firestoreActive = isFirestoreActive();
   res.json({
     ok: true,
     name: 'DARK CHAT',
-    backend: 'firebase',
-    firestoreActive,
-    persistenceMode: firestoreActive ? 'firestore' : 'local-ephemeral'
+    backend: 'sqlite-local',
+    sqliteActive: true,
+    persistenceMode: process.env.SQLITE_DB_PATH ? 'sqlite-volume' : 'sqlite-local'
   });
 });
 
@@ -94,18 +93,17 @@ app.get('*', (req, res) => {
 
 initSockets(io);
 
-// Initialize Firebase before accepting traffic
+// Initialize embedded SQLite store before accepting traffic
 ensureInit()
   .then(() => {
     server.listen(3000, '0.0.0.0', () => {
-      console.log('🚀 DARK CHAT running on http://0.0.0.0:3000 powered by Firebase');
+      console.log('🚀 DARK CHAT running on http://0.0.0.0:3000 with embedded SQLite database');
     });
   })
   .catch((err) => {
-    console.error('Failed to initialize Firebase on boot:', err);
-    // Still start server so developer can see diagnostics
+    console.error('Failed to initialize SQLite database on boot:', err);
     server.listen(3000, '0.0.0.0', () => {
-      console.log('🚀 DARK CHAT running on http://0.0.0.0:3000 (starting...)');
+      console.log('🚀 DARK CHAT running on http://0.0.0.0:3000 (fallback start)');
     });
   });
 

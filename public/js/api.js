@@ -3,7 +3,7 @@ import { state, saveToken, saveCachedMe, emit } from './state.js';
 
 const FETCH_CREDENTIALS = () => (/^https?:\/\//i.test(BASE) ? 'include' : 'same-origin');
 
-const DEAD_HOST_RE = /vercel\.app|ais-dev-si4qe2vjzzkc5btvtulch6/i;
+const DEAD_HOST_RE = /vercel\.app|ais-dev-si4qe2vjzzkc5btvtulch6|ais-(?:pre|dev)-jx2b63wizd345iali63cad/i;
 
 export function isNativeShell() {
   try {
@@ -74,8 +74,8 @@ export function apiOrigin() {
 export function mediaSrc(url) {
   if (!url) return '';
   let u = String(url);
-  // Normalize old vercel or obsolete host URLs pointing to storage
-  if (/vercel\.app/i.test(u) || /darkchat.*\.app/i.test(u)) {
+  // Normalize old vercel, run.app, or obsolete host URLs pointing to storage
+  if (/vercel\.app|darkchat.*\.app|ais-(?:pre|dev)-.*\.run\.app/i.test(u)) {
     const storageIdx = u.indexOf('/api/storage/files/');
     if (storageIdx !== -1) {
       u = u.slice(storageIdx);

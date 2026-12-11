@@ -1,6 +1,7 @@
 // posts.js - modern social feed / timeline for DARK CHAT Home
 import { api, mediaSrc } from './api.js';
 import { state, emit, on } from './state.js';
+import { saveLocalPosts } from './localDb.js';
 import {
   $, avatar, icon, escapeHtml, timeAgo, emptyState, errorState, skeletonList,
   toast, openSheet, closeSheet, confirmSheet, setBusy, fileToDataUrl, verifyBadge
@@ -259,6 +260,7 @@ async function onPost(e) {
     // Add new post to state immediately without full page reload
     if (res.post) {
       state.posts = [res.post, ...(state.posts || []).filter((p) => p.id !== res.post.id)];
+      void saveLocalPosts(state.posts);
       renderPosts();
       emit('posts:updated');
     } else {
@@ -283,6 +285,7 @@ export async function loadPosts() {
   try {
     const res = await api.posts();
     state.posts = res.posts || [];
+    void saveLocalPosts(state.posts);
     renderPosts();
   } catch (err) {
     if (!state.posts || !state.posts.length) {

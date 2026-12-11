@@ -80,9 +80,11 @@ function group(title, rows) {
 
 export function initSettings() {
   $('#profile-settings-btn')?.addEventListener('click', openSettingsSheet);
+  $('#settings-sub-back')?.addEventListener('click', () => renderSettingsScreen(null));
 }
 
 const ACCENT_COLORS = [
+  { name: 'Royal Blue', hex: '#1a73e8' },
   { name: 'Crimson', hex: '#ff3b45' },
   { name: 'Electric Blue', hex: '#3da9ff' },
   { name: 'Emerald', hex: '#30d158' },
@@ -92,9 +94,9 @@ const ACCENT_COLORS = [
 
 export function applyThemePreferences() {
   const s = state.settings?.privacySettings || {};
-  const theme = s.theme === 'light' ? 'light' : 'dark';
+  const theme = s.theme === 'dark' ? 'dark' : 'light';
   const fontSize = s.fontSize || 'normal';
-  const accent = s.accentColor || '#ff3b45';
+  const accent = s.accentColor || '#1a73e8';
 
   document.body.classList.toggle('theme-light', theme === 'light');
 
@@ -107,156 +109,243 @@ export function applyThemePreferences() {
   document.documentElement.style.setProperty('--red', accent);
 
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', theme === 'light' ? '#f4f5f8' : '#050507');
+  if (meta) meta.setAttribute('content', theme === 'light' ? '#f2f3f7' : '#050507');
 }
 
-export function settingsGroupHtml() {
-  const s = state.settings.privacySettings || {};
-  const privacy = PRIVACY_TOGGLES.map((t) => toggleRow(t, s)).join('');
-  const visibility = VISIBILITY.map((v) => `
-    <div class="setting">
-      <span class="setting-icon">${icon('users')}</span>
-      <span class="setting-copy">${escapeHtml(v.label)}</span>
-      <select class="input" data-visibility="${v.key}" style="min-height:40px;width:auto">
-        ${v.options.map((o) => `<option value="${o.value}" ${(s[v.key] || 'everyone') === o.value ? 'selected' : ''}>${escapeHtml(o.label)}</option>`).join('')}
-      </select>
-    </div>`).join('');
-  const chats = CHAT_TOGGLES.map((t) => toggleRow(t, s)).join('');
-  const status = STATUS_TOGGLES.map((t) => toggleRow(t, s)).join('');
-  const calls = CALL_TOGGLES.map((t) => toggleRow(t, s)).join('');
-  const notifs = NOTIF_TOGGLES.map((t) => toggleRow(t, s)).join('');
+const SETTINGS_SUBPAGE_TITLES = {
+  appearance: 'Appearance',
+  privacy: 'Privacy',
+  chats: 'Chats',
+  notifications: 'Notifications',
+  calls: 'Calls & Status',
+  support: 'Help & Support'
+};
 
-  const currentTheme = s.theme === 'light' ? 'light' : 'dark';
-  const currentAccent = s.accentColor || '#ff3b45';
+function settingsSubpageHtml(subpage) {
+  const s = state.settings.privacySettings || {};
+  const currentTheme = s.theme === 'dark' ? 'dark' : 'light';
+  const currentAccent = s.accentColor || '#1a73e8';
   const currentFont = s.fontSize || 'normal';
 
-  const appearanceHtml = `
-    <div class="setting">
-      <span class="setting-icon">${icon('eye')}</span>
-      <span class="setting-copy">Theme mode<small>Dark or light visual style</small></span>
-      <select class="input" id="setting-theme" style="min-height:36px;width:auto">
-        <option value="dark" ${currentTheme === 'dark' ? 'selected' : ''}>Dark</option>
-        <option value="light" ${currentTheme === 'light' ? 'selected' : ''}>Light</option>
-      </select>
-    </div>
-    <div class="setting">
-      <span class="setting-icon">${icon('smile')}</span>
-      <span class="setting-copy">Accent color<small>Personalize buttons and highlights</small></span>
-      <div class="row" style="gap:8px" id="accent-picker">
-        ${ACCENT_COLORS.map((c) => `<button type="button" class="avatar" data-accent="${c.hex}" aria-label="${c.name}" style="width:26px;height:26px;background:${c.hex};border:2px solid ${c.hex === currentAccent ? 'var(--text)' : 'transparent'}" title="${c.name}"></button>`).join('')}
+  if (subpage === 'appearance') {
+    const appearanceHtml = `
+      <div class="setting">
+        <span class="setting-icon">${icon('eye')}</span>
+        <span class="setting-copy">Theme mode<small>Light frosted or dark obsidian</small></span>
+        <select class="input" id="setting-theme" style="min-height:36px;width:auto">
+          <option value="light" ${currentTheme === 'light' ? 'selected' : ''}>Light</option>
+          <option value="dark" ${currentTheme === 'dark' ? 'selected' : ''}>Dark</option>
+        </select>
       </div>
-    </div>
-    <div class="setting">
-      <span class="setting-icon">${icon('edit')}</span>
-      <span class="setting-copy">Font size<small>Adjust readability across chats</small></span>
-      <select class="input" id="setting-font-size" style="min-height:36px;width:auto">
-        <option value="small" ${currentFont === 'small' ? 'selected' : ''}>Small</option>
-        <option value="normal" ${currentFont === 'normal' ? 'selected' : ''}>Normal</option>
-        <option value="large" ${currentFont === 'large' ? 'selected' : ''}>Large</option>
-      </select>
-    </div>
-    <button class="setting" data-settings-action="wallpaper">
-      <span class="setting-icon">${icon('image')}</span>
-      <span class="setting-copy">Chat wallpaper<small>Customize chat background for all chats</small></span>
-      <span class="chevron">${icon('chevron-right')}</span>
-    </button>
-  `;
+      <div class="setting">
+        <span class="setting-icon">${icon('smile')}</span>
+        <span class="setting-copy">Accent color<small>Personalize buttons and highlights</small></span>
+        <div class="row" style="gap:8px;flex-wrap:wrap;justify-content:flex-end" id="accent-picker">
+          ${ACCENT_COLORS.map((c) => `<button type="button" class="avatar" data-accent="${c.hex}" aria-label="${c.name}" style="width:26px;height:26px;background:${c.hex};border:2px solid ${c.hex === currentAccent ? 'var(--text)' : 'transparent'}" title="${c.name}"></button>`).join('')}
+        </div>
+      </div>
+      <div class="setting">
+        <span class="setting-icon">${icon('edit')}</span>
+        <span class="setting-copy">Font size<small>Adjust readability across chats</small></span>
+        <select class="input" id="setting-font-size" style="min-height:36px;width:auto">
+          <option value="small" ${currentFont === 'small' ? 'selected' : ''}>Small</option>
+          <option value="normal" ${currentFont === 'normal' ? 'selected' : ''}>Normal</option>
+          <option value="large" ${currentFont === 'large' ? 'selected' : ''}>Large</option>
+        </select>
+      </div>
+      <button type="button" class="setting" data-settings-action="wallpaper">
+        <span class="setting-icon">${icon('image')}</span>
+        <span class="setting-copy">Chat wallpaper<small>Customize chat background for all chats</small></span>
+        <span class="chevron">${icon('chevron-right')}</span>
+      </button>`;
+    return group('Appearance', appearanceHtml);
+  }
 
-  return `
-    ${group('Appearance', appearanceHtml)}
-    ${group('Privacy', privacy + visibility)}
-    ${group('Chats', chats)}
-    ${group('Status', status)}
-    ${group('Calls', calls)}
-    ${group('Notifications', notifs)}
-    <div class="settings-group">
-      <div class="settings-group-title">Security & Storage</div>
-      <button class="setting" data-settings-action="password">
+  if (subpage === 'privacy') {
+    const privacy = PRIVACY_TOGGLES.map((t) => toggleRow(t, s)).join('');
+    const visibility = VISIBILITY.map((v) => `
+      <div class="setting">
+        <span class="setting-icon">${icon('users')}</span>
+        <span class="setting-copy">${escapeHtml(v.label)}</span>
+        <select class="input" data-visibility="${v.key}" style="min-height:40px;width:auto">
+          ${v.options.map((o) => `<option value="${o.value}" ${(s[v.key] || 'everyone') === o.value ? 'selected' : ''}>${escapeHtml(o.label)}</option>`).join('')}
+        </select>
+      </div>`).join('');
+    const securityRows = `
+      <button type="button" class="setting" data-settings-action="blocked">
+        <span class="setting-icon">${icon('ban')}</span>
+        <span class="setting-copy">Blocked<small>${(state.settings.blockedUserIds || []).length} blocked contacts</small></span>
+        <span class="chevron">${icon('chevron-right')}</span>
+      </button>
+      <button type="button" class="setting" data-settings-action="password">
         <span class="setting-icon">${icon('lock')}</span>
-        <span class="setting-copy">Change password<small>Update your login key</small></span>
+        <span class="setting-copy">Change password<small>Update your account password</small></span>
         <span class="chevron">${icon('chevron-right')}</span>
       </button>
-      <button class="setting" data-settings-action="two-factor">
+      <button type="button" class="setting" data-settings-action="two-factor">
         <span class="setting-icon">${icon('shield')}</span>
-        <span class="setting-copy">Two-step verification<small>${s.twoFactorEnabled ? 'Enabled 🔒' : 'Disabled'}</small></span>
+        <span class="setting-copy">Two-step verification<small>${s.twoFactorEnabled ? 'Enabled' : 'Off'}</small></span>
         <span class="chevron">${icon('chevron-right')}</span>
       </button>
-      <button class="setting" data-settings-action="starred">
+      <button type="button" class="setting" data-settings-action="devices">
+        <span class="setting-icon">${icon('compass')}</span>
+        <span class="setting-copy">Linked devices<small>Manage active sessions</small></span>
+        <span class="chevron">${icon('chevron-right')}</span>
+      </button>`;
+    const dangerRow = `
+      <button type="button" class="setting" data-settings-action="delete-account" style="color:var(--danger)">
+        <span class="setting-icon" style="color:var(--danger)">${icon('trash')}</span>
+        <span class="setting-copy">Delete Account<small>Permanently remove account, messages and history</small></span>
+        <span class="chevron">${icon('chevron-right')}</span>
+      </button>`;
+    return `
+      <div class="settings-group">${privacy}</div>
+      <div class="settings-group">${visibility}</div>
+      <div class="settings-group">${securityRows}</div>
+      <div class="settings-group">${dangerRow}</div>`;
+  }
+
+  if (subpage === 'chats') {
+    const chats = CHAT_TOGGLES.map((t) => toggleRow(t, s)).join('');
+    const extras = `
+      <button type="button" class="setting" data-settings-action="starred">
         <span class="setting-icon">${icon('bookmark')}</span>
         <span class="setting-copy">Starred messages<small>${(s.starredMessageIds || []).length} saved</small></span>
         <span class="chevron">${icon('chevron-right')}</span>
       </button>
-      <button class="setting" data-settings-action="devices">
-        <span class="setting-icon">${icon('compass')}</span>
-        <span class="setting-copy">Linked devices<small>Manage active sessions</small></span>
+      <button type="button" class="setting" data-settings-action="folders">
+        <span class="setting-icon">${icon('folder')}</span>
+        <span class="setting-copy">Chat folders<small>Organize conversations into tabs</small></span>
         <span class="chevron">${icon('chevron-right')}</span>
       </button>
-      <button class="setting" data-settings-action="storage">
-        <span class="setting-icon">${icon('file')}</span>
-        <span class="setting-copy">Storage & data usage<small>Inspect and clear cache</small></span>
+      <button type="button" class="setting" data-settings-action="archived">
+        <span class="setting-icon">${icon('archive')}</span>
+        <span class="setting-copy">Archived chats<small>View hidden conversations</small></span>
         <span class="chevron">${icon('chevron-right')}</span>
-      </button>
-      <button class="setting" data-settings-action="backup">
-        <span class="setting-icon">${icon('download')}</span>
-        <span class="setting-copy">Export account data<small>Download JSON backup</small></span>
-        <span class="chevron">${icon('chevron-right')}</span>
-      </button>
-    </div>
-    <div class="settings-group">
-      <div class="settings-group-title">Account</div>
-      <button class="setting" data-settings-action="edit">
-        <span class="setting-icon">${icon('edit')}</span>
-        <span class="setting-copy">Edit profile</span>
-        <span class="chevron">${icon('chevron-right')}</span>
-      </button>
-      <button class="setting" data-settings-action="blocked">
-        <span class="setting-icon">${icon('lock')}</span>
-        <span class="setting-copy">Blocked users<small>${(state.settings.blockedUserIds || []).length} blocked</small></span>
-        <span class="chevron">${icon('chevron-right')}</span>
-      </button>
-      <button class="setting" data-settings-action="about">
-        <span class="setting-icon">${icon('alert')}</span>
-        <span class="setting-copy">About &amp; app<small>DARK CHAT v3.0.0</small></span>
-        <span class="chevron">${icon('chevron-right')}</span>
-      </button>
-      ${state.me?.isAdmin ? `<button class="setting" data-settings-action="admin"><span class="setting-icon">${icon('shield')}</span><span class="setting-copy">Admin panel</span><span class="chevron">${icon('chevron-right')}</span></button>` : ''}
-      <button class="setting" data-settings-action="delete-account" style="color:var(--danger)">
-        <span class="setting-icon" style="color:var(--danger)">${icon('trash')}</span>
-        <span class="setting-copy">Delete account<small style="color:var(--danger)">Irreversible action</small></span>
-      </button>
-      <button class="setting" data-settings-action="logout" style="color:var(--danger)">
-        <span class="setting-icon" style="color:var(--danger)">${icon('logout')}</span>
-        <span class="setting-copy">Log out</span>
-      </button>
-    </div>
-    <div class="settings-group">
-      <div class="settings-group-title">Help &amp; Support</div>
-      <button class="setting" data-settings-action="support-contact">
+      </button>`;
+    return `<div class="settings-group">${chats}</div><div class="settings-group">${extras}</div>`;
+  }
+
+  if (subpage === 'notifications') {
+    const notifs = [
+      ...NOTIF_TOGGLES,
+      CALL_TOGGLES[2],
+      STATUS_TOGGLES[1]
+    ].map((t) => toggleRow(t, s)).join('');
+    return `<div class="settings-group">${notifs}</div>`;
+  }
+
+  if (subpage === 'calls') {
+    const callRows = CALL_TOGGLES.slice(0, 2).map((t) => toggleRow(t, s)).join('');
+    const statusRows = STATUS_TOGGLES.map((t) => toggleRow(t, s)).join('');
+    return `${group('Calls', callRows)}${group('Status', statusRows)}`;
+  }
+
+  if (subpage === 'support') {
+    return `<div class="settings-group">
+      <button type="button" class="setting" data-settings-action="support-contact">
         <span class="setting-icon">${icon('help')}</span>
         <span class="setting-copy">Contact Support<small>Complaints, enquiries, and technical assistance</small></span>
         <span class="chevron">${icon('chevron-right')}</span>
       </button>
-      <button class="setting" data-settings-action="support-bug">
+      <button type="button" class="setting" data-settings-action="support-bug">
         <span class="setting-icon">${icon('flag')}</span>
         <span class="setting-copy">Report a Bug<small>Attach screenshots and describe what happened</small></span>
         <span class="chevron">${icon('chevron-right')}</span>
       </button>
-      <button class="setting" data-settings-action="support-security">
+      <button type="button" class="setting" data-settings-action="support-security">
         <span class="setting-icon">${icon('shield')}</span>
         <span class="setting-copy">Account &amp; Security Support<small>Report hacked accounts or suspicious activity</small></span>
         <span class="chevron">${icon('chevron-right')}</span>
       </button>
-      <button class="setting" data-settings-action="support-mine">
+      <button type="button" class="setting" data-settings-action="support-mine">
         <span class="setting-icon">${icon('file')}</span>
         <span class="setting-copy">My Submitted Reports<small>Track status updates from support</small></span>
         <span class="chevron">${icon('chevron-right')}</span>
       </button>
     </div>`;
+  }
+
+  return settingsGroupHtml();
 }
 
-export function wireSettingsGroup(root = document) {
+export function settingsGroupHtml() {
+  const s = state.settings.privacySettings || {};
+  const me = state.me || {};
+  const currentTheme = s.theme === 'dark' ? 'Dark' : 'Light';
+
+  return `
+    <div class="settings-group settings-profile-card">
+      <button type="button" class="setting settings-profile-row" data-settings-action="open-profile">
+        ${avatar(me, { size: 'md' })}
+        <span class="setting-copy">
+          <b>${escapeHtml(me.displayName || 'DARK CHAT User')}</b>
+          <small>${escapeHtml(me.novaId || '')}</small>
+        </span>
+        <span class="chevron">${icon('chevron-right')}</span>
+      </button>
+    </div>
+    <div class="settings-group">
+      <button type="button" class="setting" data-settings-sub="notifications">
+        <span class="setting-icon">${icon('bell')}</span>
+        <span class="setting-copy">Notifications &amp; Sounds</span>
+        <span class="chevron">${icon('chevron-right')}</span>
+      </button>
+      <button type="button" class="setting" data-settings-sub="privacy">
+        <span class="setting-icon">${icon('lock')}</span>
+        <span class="setting-copy">Privacy &amp; Security<small>${s.twoFactorEnabled ? '2FA enabled' : 'Online, read receipts, blocked'}</small></span>
+        <span class="chevron">${icon('chevron-right')}</span>
+      </button>
+      <button type="button" class="setting" data-settings-sub="chats">
+        <span class="setting-icon">${icon('message')}</span>
+        <span class="setting-copy">Chats &amp; Folders</span>
+        <span class="chevron">${icon('chevron-right')}</span>
+      </button>
+      <button type="button" class="setting" data-settings-sub="calls">
+        <span class="setting-icon">${icon('phone')}</span>
+        <span class="setting-copy">Calls &amp; Status</span>
+        <span class="chevron">${icon('chevron-right')}</span>
+      </button>
+      <button type="button" class="setting" data-settings-sub="appearance">
+        <span class="setting-icon">${icon('edit')}</span>
+        <span class="setting-copy">Appearance<small>${currentTheme} mode · Wallpaper</small></span>
+        <span class="chevron">${icon('chevron-right')}</span>
+      </button>
+    </div>
+    <div class="settings-group">
+      <button type="button" class="setting" data-settings-action="storage">
+        <span class="setting-icon">${icon('file')}</span>
+        <span class="setting-copy">Storage &amp; Data Usage</span>
+        <span class="chevron">${icon('chevron-right')}</span>
+      </button>
+      <button type="button" class="setting" data-settings-action="backup">
+        <span class="setting-icon">${icon('download')}</span>
+        <span class="setting-copy">Export Account Data</span>
+        <span class="chevron">${icon('chevron-right')}</span>
+      </button>
+      <button type="button" class="setting" data-settings-sub="support">
+        <span class="setting-icon">${icon('help')}</span>
+        <span class="setting-copy">Help &amp; Support</span>
+        <span class="chevron">${icon('chevron-right')}</span>
+      </button>
+      <button type="button" class="setting" data-settings-action="about">
+        <span class="setting-icon">${icon('info')}</span>
+        <span class="setting-copy">About DARK CHAT<small>Version 3.0.0</small></span>
+        <span class="chevron">${icon('chevron-right')}</span>
+      </button>
+      ${state.me?.isAdmin ? `<button type="button" class="setting" data-settings-action="admin"><span class="setting-icon">${icon('shield')}</span><span class="setting-copy">Admin Panel</span><span class="chevron">${icon('chevron-right')}</span></button>` : ''}
+    </div>
+    <div class="settings-group">
+      <button type="button" class="setting" data-settings-action="logout" style="color:var(--danger)">
+        <span class="setting-icon" style="color:var(--danger)">${icon('logout')}</span>
+        <span class="setting-copy">Log out</span>
+      </button>
+    </div>
+    <div class="settings-version-foot">DARK CHAT · Version 3.0.0</div>`;
+}
+
+export function wireSettingsGroup(root = document, { onNavigateSub } = {}) {
   root.querySelectorAll('[data-toggle]').forEach((btn) => {
-    const initial = btn.getAttribute('aria-checked') === 'true';
     btn.addEventListener('click', async () => {
       const next = !(btn.getAttribute('aria-checked') === 'true');
       btn.setAttribute('aria-checked', String(next));
@@ -298,6 +387,14 @@ export function wireSettingsGroup(root = document) {
     });
   });
 
+  root.querySelectorAll('[data-settings-sub]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sub = btn.dataset.settingsSub;
+      if (typeof onNavigateSub === 'function') onNavigateSub(sub);
+      else renderSettingsScreen(sub);
+    });
+  });
+
   root.querySelectorAll('[data-settings-action]').forEach((btn) => {
     btn.addEventListener('click', () => handleAction(btn.dataset.settingsAction));
   });
@@ -327,15 +424,41 @@ export async function loadProfileSettings() {
   } catch { /* non-fatal */ }
 }
 
-export function openSettingsSheet() {
+export function renderSettingsScreen(subpage = null) {
+  const host = $('#settings-content');
+  if (!host) return;
+  const backBtn = $('#settings-sub-back');
+  const titleEl = $('#settings-screen-title');
+  if (backBtn) backBtn.classList.toggle('hidden', !subpage);
+  if (titleEl) titleEl.textContent = subpage ? (SETTINGS_SUBPAGE_TITLES[subpage] || 'Settings') : 'Settings';
+
+  host.innerHTML = subpage ? settingsSubpageHtml(subpage) : settingsGroupHtml();
+  wireSettingsGroup(host, {
+    onNavigateSub: (sub) => renderSettingsScreen(sub)
+  });
+}
+
+export function openSettingsSheet(subpage = null) {
+  const title = subpage ? (SETTINGS_SUBPAGE_TITLES[subpage] || 'Settings') : 'Settings';
+  const backBar = subpage
+    ? `<div style="padding:4px 16px 6px"><button type="button" class="btn btn-ghost btn-sm" id="sheet-settings-back">${icon('arrow-left')} All Settings</button></div>`
+    : '';
   openSheet({
-    title: 'Settings',
-    body: `<div class="sheet-body">${settingsGroupHtml()}</div>`,
-    onMount(sheet) { wireSettingsGroup(sheet); }
+    title,
+    body: `<div class="sheet-body">${backBar}${subpage ? settingsSubpageHtml(subpage) : settingsGroupHtml()}</div>`,
+    onMount(sheet) {
+      sheet.querySelector('#sheet-settings-back')?.addEventListener('click', () => openSettingsSheet(null));
+      wireSettingsGroup(sheet, {
+        onNavigateSub: (sub) => openSettingsSheet(sub)
+      });
+    }
   });
 }
 
 async function handleAction(action) {
+  if (action === 'open-profile') { closeSheet(); emit('tab:show', 'profile'); return; }
+  if (action === 'folders') { closeSheet(); emit('chats:manage-folders'); return; }
+  if (action === 'archived') { closeSheet(); emit('chats:open-archived'); return; }
   if (action === 'wallpaper') { closeSheet(); openWallpaperPicker({ conv: null }); return; }
   if (action === 'edit') { closeSheet(); emit('profile:edit'); return; }
   if (action === 'admin') { closeSheet(); emit('admin:open-panel'); return; }

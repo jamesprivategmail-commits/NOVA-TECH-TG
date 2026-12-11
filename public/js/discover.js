@@ -5,20 +5,30 @@ import {
   $, avatar, icon, escapeHtml, emptyState, errorState, skeletonList, toast, verifyBadge
 } from './ui.js';
 import { openUserProfileSheet } from './profile.js';
+import { openSendFriendRequestSheet } from './friends.js';
 
 let els = {};
 let seq = 0;
 let discoverUsers = [];
 
 export function initDiscover() {
-  els = { list: $('#discover-list'), search: $('#discover-search'), count: $('#discover-count') };
+  els = {
+    hub: $('#discover-me-hub'),
+    list: $('#discover-list'),
+    search: $('#discover-search'),
+    count: $('#discover-count')
+  };
   els.search?.addEventListener('input', debounce(() => loadDiscover(), 260));
+  $('#discover-add-fab')?.addEventListener('click', () => openSendFriendRequestSheet());
+  on('me:updated', () => renderMeHub());
   on('friends:changed', () => {
+    renderMeHub();
     const screen = $('#screen-discover');
     if (screen && !screen.hidden) loadDiscover();
   });
   on('user:profile-updated', (updated) => {
     if (!updated?.id) return;
+    if (state.me && String(updated.id) === String(state.me.id)) renderMeHub();
     const hit = discoverUsers.find((u) => String(u.id) === String(updated.id));
     if (hit) {
       if (updated.displayName !== undefined) hit.displayName = updated.displayName;
@@ -30,7 +40,72 @@ export function initDiscover() {
       if (screen && !screen.hidden) renderDiscoverUsers();
     }
   });
+  renderMeHub();
   renderIntro();
+}
+
+export function renderMeHub() {
+  const hub = els.hub || $('#discover-me-hub');
+  if (!hub) return;
+  const me = state.me || {};
+  const frCount = state.friendsData?.incoming?.length ?? state.friendsData?.unreadCount ?? 0;
+
+  hub.innerHTML = `
+    <div class="contacts-me-banner">
+      <div class="contacts-me-avatar-wrap">${avatar(me, { size: 'lg' })}</div>
+      <div class="contacts-me-copy">
+        <div class="contacts-me-name truncate">${escapeHtml(me.displayName || 'DARK CHAT User')}</div>
+        <button type="button" class="contacts-me-id" id="contacts-copy-id" title="Tap to copy DARK CHAT ID">${escapeHtml(me.novaId || 'DARK CHAT ID')}</button>
+      </div>
+      <button type="button" class="icon-btn contacts-me-info" id="contacts-open-profile" aria-label="Open My Profile" title="My Profile">
+        ${icon('info')}
+      </button>
+    </div>
+    <div class="contacts-quick-actions">
+      <button type="button" class="contacts-qa-btn" id="contacts-qa-keypad">
+        <span class="contacts-qa-circle">${icon('keypad')}</span>
+        <span>Keypad</span>
+      </button>
+      <button type="button" class="contacts-qa-btn" id="contacts-qa-friends">
+        <span class="contacts-qa-circle">${icon('heart')}${frCount > 0 ? `<span class="contacts-qa-badge">${frCount > 99 ? '99+' : frCount}</span>` : ''}</span>
+        <span>Friends</span>
+      </button>
+      <button type="button" class="contacts-qa-btn" id="contacts-qa-invite">
+        <span class="contacts-qa-circle">${icon('user-plus')}</span>
+        <span>Invite</span>
+      </button>
+    </div>`;
+
+  hub.querySelector('#contacts-copy-id')?.addEventListener('click', async () => {
+    if (!me.novaId) return;
+    try {
+      await navigator.clipboard.writeText(me.novaId);
+      toast('DARK CHAT ID copied', 'success');
+    } catch { toast(me.novaId); }
+  });
+  hub.querySelector('#contacts-open-profile')?.addEventListener('click', () => emit('tab:show', 'profile'));
+  hub.querySelector('#contacts-qa-keypad')?.addEventListener('click', () => emit('calls:keypad'));
+  hub.querySelector('#contacts-qa-friends')?.addEventListener('click', () => emit('navigate:friend-requests', { tab: 'incoming' }));
+  hub.querySelector('#contacts-qa-invite')?.addEventListener('click', async () => {
+    const shareText = me.novaId
+      ? `Add me on DARK CHAT! My DARK CHAT ID is: ${me.novaId}`
+      : 'Join me on DARK CHAT for private messaging and calls.';
+    const shareUrl = location.href.split('#')[0];
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: 'DARK CHAT', text: shareText, url: shareUrl });
+        return;
+      } catch (e) {
+        if (e?.name === 'AbortError') return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(`${shareText} (${shareUrl})`);
+      toast('Invite link & DARK CHAT ID copied!', 'success');
+    } catch {
+      toast(shareText);
+    }
+  });
 }
 
 function debounce(fn, ms) {
@@ -81,7 +156,18 @@ function renderDiscoverUsers(term = (els.search?.value || '').trim()) {
     });
     return;
   }
-  els.list.innerHTML = discoverUsers.map(userCard).join('');
+  const friendsList = discoverUsers.filter((u) => u.friendshipStatus === 'friends');
+  const othersList = discoverUsers.filter((u) => u.friendshipStatus !== 'friends');
+  let html = '';
+  if (friendsList.length) {
+    html += `<div class="contacts-section-label">MY CONTACTS</div>
+      <div class="grouped-card-list contacts-grouped-card">${friendsList.map(userCard).join('')}</div>`;
+  }
+  if (othersList.length) {
+    html += `<div class="contacts-section-label">${friendsList.length ? 'ALL PEOPLE' : 'DARK CHAT CONTACTS'}</div>
+      <div class="grouped-card-list contacts-grouped-card">${othersList.map(userCard).join('')}</div>`;
+  }
+  els.list.innerHTML = html;
   els.list.querySelectorAll('[data-open-profile]').forEach((el) => {
     el.addEventListener('click', () => openUserProfileSheet(el.dataset.openProfile));
   });

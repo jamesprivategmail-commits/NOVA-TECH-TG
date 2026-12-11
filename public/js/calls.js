@@ -1,13 +1,14 @@
 // calls.js - Real WebRTC 1-to-1 voice/video, group voice/video calling, responsive video grid, active speaker detection, device switching, and floating mini bar.
-import { api } from './api.js';
+import { api, ApiError } from './api.js';
 import { pref } from './settings.js';
-import { state, emit, on } from './state.js';
+import { state, emit, on, saveCachedConversations } from './state.js';
 import {
   inviteCall, signalCall, stateCall,
   startGroupCall, joinGroupCall, signalGroupCall, mediaStateGroupCall, leaveGroupCall, endGroupCall
 } from './socket.js';
 import {
-  $, avatar, icon, escapeHtml, toast, confirmSheet, openSheet, closeSheet
+  $, avatar, icon, escapeHtml, toast, confirmSheet, openSheet, closeSheet,
+  conversationTitle, conversationAvatarUser, timeAgo, skeletonList, setBusy
 } from './ui.js';
 
 const ICE_SERVERS = [
@@ -226,6 +227,15 @@ export function initCalls() {
   on('call:group:signal', onGroupSignal);
   on('call:group:media-state', onGroupMediaState);
   on('call:group:ended', onGroupEnded);
+
+  // Calls screen & Keypad wiring
+  $('#calls-search')?.addEventListener('input', () => renderCallsScreen());
+  $('#calls-refresh-btn')?.addEventListener('click', () => loadCallsHistory({ force: true }));
+  $('#calls-keypad-top-btn')?.addEventListener('click', () => openKeypadSheet());
+  $('#calls-keypad-fab')?.addEventListener('click', () => openKeypadSheet());
+  $('#calls-new-fab')?.addEventListener('click', () => openNewCallSheet());
+  on('calls:keypad', () => openKeypadSheet());
+  on('calls:group-picker', () => openNewCallSheet({ groupsOnly: true }));
 }
 
 // ----------------------------------------------------
@@ -1420,3 +1430,388 @@ function cleanup() {
     els.camera.hidden = false;
   }
 }
+
+// ----------------------------------------------------
+// CALLS HISTORY SCREEN & KEYPAD DIALER
+// ----------------------------------------------------
+let callsHistoryFeed = [];
+let callsHistoryLoaded = false;
+
+function formatCallDurationSec(call) {
+  if (!call?.started_at || !call?.ended_at) return '';
+  const start = new Date(call.started_at).getTime();
+  const end = new Date(call.ended_at).getTime();
+  const sec = Math.max(0, Math.round((end - start) / 1000));
+  if (!Number.isFinite(sec) || sec <= 0) return '';
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+export async function loadCallsHistory({ force = false } = {}) {
+  const list = $('#calls-list');
+  if (!list) return;
+  if (!callsHistoryLoaded && !callsHistoryFeed.length) {
+    list.innerHTML = skeletonList(5);
+  }
+  try {
+    if ((!state.conversations || !state.conversations.length) || force) {
+      const convRes = await api.conversations().catch(() => null);
+      if (convRes?.conversations) {
+        state.conversations = convRes.conversations;
+        saveCachedConversations(state.conversations);
+      }
+    }
+    const candidates = (state.conversations || [])
+      .filter((c) => c.type === 'dm' || c.type === 'group')
+      .slice(0, 20);
+
+    const results = await Promise.allSettled(
+      candidates.map((conv) => api.callHistory(conv.id).then((res) => ({ conv, calls: res.calls || [] })))
+    );
+
+    const items = [];
+    for (const r of results) {
+      if (r.status !== 'fulfilled') continue;
+      const { conv, calls } = r.value;
+      for (const call of calls) {
+        items.push({ conv, call });
+      }
+    }
+
+    items.sort((a, b) => {
+      const ta = new Date(a.call.started_at || a.call.created_at || 0).getTime();
+      const tb = new Date(b.call.started_at || b.call.created_at || 0).getTime();
+      return tb - ta;
+    });
+
+    callsHistoryFeed = items;
+    callsHistoryLoaded = true;
+    renderCallsScreen();
+  } catch (err) {
+    if (!callsHistoryFeed.length) {
+      list.innerHTML = `<div class="calls-empty-state">
+        <div class="calls-empty-graphic">${icon('phone')}</div>
+        <h3>Could not load calls</h3>
+        <p>${escapeHtml(err?.message || 'Check your connection and try again.')}</p>
+        <button type="button" class="btn btn-primary btn-sm" id="calls-retry-btn">Retry</button>
+      </div>`;
+      list.querySelector('#calls-retry-btn')?.addEventListener('click', () => loadCallsHistory({ force: true }));
+    }
+  }
+}
+
+export function renderCallsScreen() {
+  const list = $('#calls-list');
+  if (!list) return;
+  const q = ($('#calls-search')?.value || '').trim().toLowerCase();
+  const filtered = q
+    ? callsHistoryFeed.filter(({ conv, call }) => {
+        const title = conversationTitle(conv).toLowerCase();
+        const nid = (conv.other_user?.nova_id || conv.other_user?.novaId || '').toLowerCase();
+        const st = (call.state || '').toLowerCase();
+        return title.includes(q) || nid.includes(q) || st.includes(q);
+      })
+    : callsHistoryFeed;
+
+  if (!filtered.length) {
+    list.innerHTML = `<div class="calls-empty-state">
+      <div class="calls-empty-illustration" aria-hidden="true">
+        <div class="calls-empty-phone-back"></div>
+        <div class="calls-empty-phone-front">
+          <span class="calls-empty-handset">${icon('phone')}</span>
+        </div>
+        <div class="calls-empty-clock">${icon('clock')}</div>
+        <div class="calls-empty-base"></div>
+      </div>
+      <h3>${q ? 'No Matching Calls' : 'No Calls Yet'}</h3>
+      <p>${q ? 'Try a different name or DARK CHAT ID.' : 'Just tap the "Keypad" button and make a call to any DARK CHAT ID.'}</p>
+      ${!q ? `<button type="button" class="btn btn-primary btn-sm" id="calls-empty-keypad-btn">${icon('keypad')} Open Keypad</button>` : ''}
+    </div>`;
+    list.querySelector('#calls-empty-keypad-btn')?.addEventListener('click', () => openKeypadSheet());
+    return;
+  }
+
+  const meId = String(state.me?.id || '');
+  const rowsHtml = filtered.map(({ conv, call }) => {
+    const title = conversationTitle(conv);
+    const avUser = conversationAvatarUser(conv);
+    const outgoing = String(call.initiator_id || '') === meId;
+    const isMissed = call.state === 'missed' || call.state === 'declined' || call.state === 'busy';
+    const isVideo = call.kind === 'video';
+    const dur = formatCallDurationSec(call);
+    const when = timeAgo(call.started_at || call.created_at);
+    const statusLabel = isMissed
+      ? (call.state === 'declined' ? 'Declined' : 'Missed')
+      : (outgoing ? 'Outgoing' : 'Incoming');
+    const dirIcon = outgoing ? 'arrow-up' : 'arrow-down';
+
+    return `<div class="call-log-row" data-call-conv-id="${escapeHtml(conv.id)}">
+      ${avatar(avUser, { size: 'md' })}
+      <div class="call-log-main">
+        <div class="call-log-title truncate">${escapeHtml(title)}${conv.type === 'group' ? ' <span class="call-log-tag">Group</span>' : ''}</div>
+        <div class="call-log-meta ${isMissed ? 'is-missed' : ''}">
+          <span class="call-log-dir">${icon(dirIcon)}</span>
+          <span>${statusLabel} ${isVideo ? 'video' : 'voice'}</span>
+          ${dur ? `<span>· ${dur}</span>` : ''}
+          <span>· ${escapeHtml(when)}</span>
+        </div>
+      </div>
+      <div class="call-log-actions">
+        <button type="button" class="icon-btn call-log-btn" data-call-again="${escapeHtml(conv.id)}" data-call-kind="voice" aria-label="Voice call ${escapeHtml(title)}" title="Voice call">${icon('phone')}</button>
+        <button type="button" class="icon-btn call-log-btn" data-call-again="${escapeHtml(conv.id)}" data-call-kind="video" aria-label="Video call ${escapeHtml(title)}" title="Video call">${icon('video')}</button>
+      </div>
+    </div>`;
+  }).join('');
+
+  list.innerHTML = `<div class="grouped-card-list calls-grouped-card">${rowsHtml}</div>
+    <div class="chats-privacy-footer">${icon('lock')}<span>Your voice and video calls are encrypted in transit</span></div>`;
+
+  list.querySelectorAll('[data-call-again]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const conv = (state.conversations || []).find((c) => String(c.id) === String(btn.dataset.callAgain));
+      if (!conv) return;
+      emit('call:start', { conversation: conv, kind: btn.dataset.callKind || 'voice' });
+    });
+  });
+
+  list.querySelectorAll('[data-call-conv-id]').forEach((row) => {
+    row.addEventListener('click', () => {
+      const conv = (state.conversations || []).find((c) => String(c.id) === String(row.dataset.callConvId));
+      if (conv) emit('chat:open', conv);
+    });
+  });
+}
+
+export function openNewCallSheet({ groupsOnly = false } = {}) {
+  const candidates = (state.conversations || []).filter((c) => {
+    if (groupsOnly) return c.type === 'group';
+    return c.type === 'dm' || c.type === 'group';
+  });
+
+  openSheet({
+    title: groupsOnly ? 'New Group Call' : 'Start a Call',
+    body: `
+      <div class="sheet-pad stack">
+        <div class="grouped-card-list">
+          <button type="button" class="option" id="nc-keypad-btn">
+            <span class="option-icon">${icon('keypad')}</span>
+            <span class="option-copy"><b>Dial DARK CHAT ID</b><small>Enter a DARK CHAT ID on the keypad</small></span>
+            <span class="chevron">${icon('chevron-right')}</span>
+          </button>
+        </div>
+        <label class="search sheet-search-inline" for="nc-search">
+          ${icon('search')}
+          <input id="nc-search" type="search" placeholder="Search ${groupsOnly ? 'groups' : 'contacts & groups'}..." autocomplete="off">
+        </label>
+        <div id="nc-list" class="grouped-card-list"></div>
+      </div>`,
+    onMount(sheet) {
+      const listEl = sheet.querySelector('#nc-list');
+      const searchEl = sheet.querySelector('#nc-search');
+
+      const render = () => {
+        const q = (searchEl?.value || '').trim().toLowerCase();
+        const items = candidates.filter((c) => {
+          const title = conversationTitle(c).toLowerCase();
+          const nid = (c.other_user?.nova_id || c.other_user?.novaId || '').toLowerCase();
+          return !q || title.includes(q) || nid.includes(q);
+        });
+        if (!items.length) {
+          listEl.innerHTML = `<div class="empty" style="padding:24px 12px">
+            <div class="title">${groupsOnly ? 'No groups found' : 'No conversations yet'}</div>
+            <div class="muted" style="font-size:13px">${groupsOnly ? 'Create a group first or search another name.' : 'Use the Keypad to call any DARK CHAT ID.'}</div>
+          </div>`;
+          return;
+        }
+        listEl.innerHTML = items.map((c) => {
+          const title = conversationTitle(c);
+          const avUser = conversationAvatarUser(c);
+          const sub = c.type === 'group' ? `${(c.member_ids || []).length || 'Group'} members` : (c.other_user?.nova_id || c.other_user?.novaId || 'Direct chat');
+          return `<div class="option nc-row">
+            ${avatar(avUser, { size: 'sm' })}
+            <span class="option-copy"><b>${escapeHtml(title)}</b><small>${escapeHtml(sub)}</small></span>
+            <button type="button" class="icon-btn call-log-btn" data-nc-call="${escapeHtml(c.id)}" data-nc-kind="voice" aria-label="Voice call" title="Voice call">${icon('phone')}</button>
+            <button type="button" class="icon-btn call-log-btn" data-nc-call="${escapeHtml(c.id)}" data-nc-kind="video" aria-label="Video call" title="Video call">${icon('video')}</button>
+          </div>`;
+        }).join('');
+
+        listEl.querySelectorAll('[data-nc-call]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const conv = candidates.find((c) => String(c.id) === String(btn.dataset.ncCall));
+            if (!conv) return;
+            closeSheet();
+            emit('call:start', { conversation: conv, kind: btn.dataset.ncKind || 'voice' });
+          });
+        });
+      };
+
+      sheet.querySelector('#nc-keypad-btn')?.addEventListener('click', () => {
+        closeSheet();
+        openKeypadSheet();
+      });
+      searchEl?.addEventListener('input', render);
+      render();
+    }
+  });
+}
+
+const KEYPAD_KEYS = [
+  { d: '1', sub: '' },
+  { d: '2', sub: 'ABC' },
+  { d: '3', sub: 'DEF' },
+  { d: '4', sub: 'GHI' },
+  { d: '5', sub: 'JKL' },
+  { d: '6', sub: 'MNO' },
+  { d: '7', sub: 'PQRS' },
+  { d: '8', sub: 'TUV' },
+  { d: '9', sub: 'WXYZ' },
+  { d: '*', sub: '' },
+  { d: '0', sub: '+' },
+  { d: '#', sub: '' }
+];
+
+export function openKeypadSheet(initialId = '') {
+  let lookupSeq = 0;
+  let lookupTimer = null;
+
+  openSheet({
+    title: 'Keypad',
+    body: `
+      <div class="keypad-wrap">
+        <div class="keypad-prompt-row">
+          <span>Enter a DARK CHAT ID</span>
+          <button type="button" class="keypad-info-btn" id="kp-info-btn" aria-label="Keypad info" title="Dial numeric IDs or paste any DARK CHAT ID">${icon('info')}</button>
+        </div>
+        <div class="keypad-hint hidden" id="kp-info-hint">Tap digits below or type/paste any DARK CHAT ID directly in the field.</div>
+        <div class="keypad-display-wrap">
+          <input type="text" class="keypad-display-input" id="kp-input" value="${escapeHtml(initialId)}" placeholder="10-0000-0000" autocomplete="off" spellcheck="false" aria-label="DARK CHAT ID">
+        </div>
+        <div class="keypad-match hidden" id="kp-match"></div>
+        <div class="keypad-grid" id="kp-grid">
+          ${KEYPAD_KEYS.map((k) => `
+            <button type="button" class="keypad-key" data-kp-digit="${escapeHtml(k.d)}">
+              <span class="keypad-digit">${escapeHtml(k.d)}</span>
+              ${k.sub ? `<span class="keypad-letters">${escapeHtml(k.sub)}</span>` : '<span class="keypad-letters">&nbsp;</span>'}
+            </button>`).join('')}
+        </div>
+        <div class="keypad-actions-row">
+          <button type="button" class="keypad-side-btn" id="kp-video-btn" aria-label="Video call" title="Video call">
+            ${icon('video')}
+          </button>
+          <button type="button" class="keypad-call-btn" id="kp-voice-btn" aria-label="Voice call" title="Voice call">
+            ${icon('phone')}
+          </button>
+          <button type="button" class="keypad-side-btn" id="kp-backspace-btn" aria-label="Backspace" title="Backspace">
+            ${icon('backspace')}
+          </button>
+        </div>
+      </div>`,
+    onMount(sheet) {
+      const input = sheet.querySelector('#kp-input');
+      const matchEl = sheet.querySelector('#kp-match');
+      const infoBtn = sheet.querySelector('#kp-info-btn');
+      const infoHint = sheet.querySelector('#kp-info-hint');
+
+      infoBtn?.addEventListener('click', () => infoHint?.classList.toggle('hidden'));
+
+      const runLookup = () => {
+        clearTimeout(lookupTimer);
+        const val = (input?.value || '').trim();
+        if (val.length < 3) {
+          matchEl?.classList.add('hidden');
+          if (matchEl) matchEl.innerHTML = '';
+          return;
+        }
+        lookupTimer = setTimeout(async () => {
+          const seqId = ++lookupSeq;
+          try {
+            const res = await api.lookup(val);
+            if (seqId !== lookupSeq) return;
+            const user = res?.user;
+            if (!user) {
+              matchEl?.classList.add('hidden');
+              return;
+            }
+            matchEl.classList.remove('hidden');
+            matchEl.innerHTML = `
+              ${avatar(user, { size: 'sm' })}
+              <div class="keypad-match-copy">
+                <b class="truncate">${escapeHtml(user.displayName || 'DARK CHAT User')}</b>
+                <small class="truncate">${escapeHtml(user.novaId || val)}</small>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="kp-msg-user">Chat</button>`;
+            matchEl.querySelector('#kp-msg-user')?.addEventListener('click', () => placeOrOpen('chat'));
+          } catch {
+            if (seqId !== lookupSeq) return;
+            matchEl?.classList.add('hidden');
+          }
+        }, 240);
+      };
+
+      const placeOrOpen = async (mode) => {
+        const targetId = (input?.value || '').trim();
+        if (!targetId) {
+          toast('Enter a DARK CHAT ID');
+          input?.focus();
+          return;
+        }
+        if (state.me?.novaId && targetId.toLowerCase() === state.me.novaId.toLowerCase()) {
+          toast('You cannot call your own DARK CHAT ID');
+          return;
+        }
+        const btn = mode === 'video' ? sheet.querySelector('#kp-video-btn') : sheet.querySelector('#kp-voice-btn');
+        if (btn) btn.disabled = true;
+        try {
+          const res = await api.createDm(targetId);
+          const refreshed = await api.conversations();
+          state.conversations = refreshed.conversations || [];
+          saveCachedConversations(state.conversations);
+          emit('conversations:changed');
+          const conv = state.conversations.find((c) => c.id === res.conversationId);
+          closeSheet();
+          if (!conv) {
+            toast('Could not open conversation');
+            return;
+          }
+          if (mode === 'chat') {
+            emit('chat:open', conv);
+          } else {
+            emit('call:start', { conversation: conv, kind: mode === 'video' ? 'video' : 'voice' });
+          }
+        } catch (err) {
+          if (err instanceof ApiError && err.data?.requiresMessageRequest && err.data?.targetUser) {
+            closeSheet();
+            emit('message-request:compose', { targetUser: err.data.targetUser });
+            return;
+          }
+          toast(err?.message || 'DARK CHAT ID not found');
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      };
+
+      sheet.querySelectorAll('[data-kp-digit]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (!input) return;
+          input.value = `${input.value}${btn.dataset.kpDigit}`;
+          runLookup();
+        });
+      });
+
+      const backBtn = sheet.querySelector('#kp-backspace-btn');
+      backBtn?.addEventListener('click', () => {
+        if (!input) return;
+        input.value = input.value.slice(0, -1);
+        runLookup();
+      });
+
+      input?.addEventListener('input', runLookup);
+      sheet.querySelector('#kp-voice-btn')?.addEventListener('click', () => placeOrOpen('voice'));
+      sheet.querySelector('#kp-video-btn')?.addEventListener('click', () => placeOrOpen('video'));
+      if (initialId) runLookup();
+    }
+  });
+}
+

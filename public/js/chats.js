@@ -180,7 +180,15 @@ export function initChats() {
     adminBtn.addEventListener('click', () => emit('admin:open-panel'));
   }
   els.newBtn?.addEventListener('click', openNewChatSheet);
+  $('#chats-new-fab')?.addEventListener('click', openNewChatSheet);
   els.updatesBtn?.addEventListener('click', () => emit('tab:show', 'posts'));
+  on('chats:manage-folders', openFolderManagerSheet);
+  on('chats:open-archived', () => {
+    emit('tab:show', 'chats');
+    state.filter = 'archived';
+    renderFolderTabs();
+    renderChats();
+  });
 
   on('conversations:changed', () => { renderFolderTabs(); renderChats(); updateChatsNavDot(); });
   on('ai:changed', () => renderChats());
@@ -505,7 +513,8 @@ export function renderChats() {
     wireArchiveButtons();
     return;
   }
-  const nextHtml = archiveBackBanner + archiveEntry + aiEntryHtml + list.map(conversationRow).join('');
+  const privacyFooter = `<div class="chats-privacy-footer">${icon('lock')}<span>Your messages are private and encrypted in transit</span></div>`;
+  const nextHtml = archiveBackBanner + archiveEntry + aiEntryHtml + list.map(conversationRow).join('') + privacyFooter;
   if (els.list._renderedHtml !== nextHtml) {
     els.list.innerHTML = nextHtml;
     els.list._renderedHtml = nextHtml;
@@ -895,49 +904,111 @@ export async function openNewGroupSheet() {
 }
 
 // ---------------- new chat / group / channel / join ----------------
+function getQuickContactsForNewChat() {
+  const seen = new Set();
+  const list = [];
+  const meId = state.me?.id ? String(state.me.id) : '';
+  for (const f of state.friendsData?.friends || []) {
+    const id = String(f.id || '');
+    if (!id || id === meId || seen.has(id)) continue;
+    seen.add(id);
+    list.push({
+      id,
+      novaId: f.novaId || f.nova_id || '',
+      displayName: f.displayName || f.display_name || 'Friend',
+      avatarUrl: f.avatarUrl || f.avatar_url || null,
+      avatarColor: f.avatarColor || f.avatar_color || null
+    });
+  }
+  for (const c of state.conversations || []) {
+    if (c.type !== 'dm' || !c.other_user) continue;
+    const u = c.other_user;
+    const id = String(u.id || '');
+    if (!id || id === meId || seen.has(id)) continue;
+    seen.add(id);
+    list.push({
+      id,
+      novaId: u.novaId || u.nova_id || '',
+      displayName: u.displayName || u.display_name || conversationTitle(c),
+      avatarUrl: u.avatarUrl || u.avatar_url || null,
+      avatarColor: u.avatarColor || u.avatar_color || null
+    });
+  }
+  return list;
+}
+
 export function openNewChatSheet() {
+  const quickContacts = getQuickContactsForNewChat();
   openSheet({
-    title: 'New conversation',
+    title: 'New Chat',
     body: `
-      <div class="tabs" id="new-tabs">
-        <button data-tab="dm" class="active">Direct</button>
-        <button data-tab="group">Group</button>
-        <button data-tab="channel">Channel</button>
-        <button data-tab="community">Community</button>
-        <button data-tab="join">Join</button>
-      </div>
-      <div class="sheet-pad">
-        <div id="new-error" class="alert alert-error hidden"></div>
-        <div id="pane-dm">
-          <label class="field"><span class="field-label">DARK CHAT ID</span>
-            <input class="input" id="dm-novaid" placeholder="Enter DARK CHAT ID" autocomplete="off"></label>
-          <button type="button" class="btn btn-ghost btn-block" id="open-notes-btn" style="margin-top:10px">Bookmark · Saved Messages (chat yourself)</button>
+      <div class="sheet-pad stack new-chat-sheet-body">
+        <div class="grouped-card-list">
+          <button type="button" class="option" id="nc-new-group-call">
+            <span class="option-icon">${icon('phone-plus')}</span>
+            <span class="option-copy"><b>New group call</b><small>Call members in an existing group</small></span>
+            <span class="chevron">${icon('chevron-right')}</span>
+          </button>
+          <button type="button" class="option" id="nc-create-group">
+            <span class="option-icon">${icon('users')}</span>
+            <span class="option-copy"><b>Create Group</b><small>Group chat with photo, friends &amp; permissions</small></span>
+            <span class="chevron">${icon('chevron-right')}</span>
+          </button>
+          <button type="button" class="option" id="nc-add-contact-toggle">
+            <span class="option-icon">${icon('user-plus')}</span>
+            <span class="option-copy"><b>Start chat by DARK CHAT ID</b><small>Message, create channel/community, or join by code</small></span>
+            <span class="chevron">${icon('chevron-right')}</span>
+          </button>
+          <button type="button" class="option" id="open-notes-btn">
+            <span class="option-icon">${icon('bookmark')}</span>
+            <span class="option-copy"><b>Saved Messages</b><small>Private notes &amp; files to yourself</small></span>
+            <span class="chevron">${icon('chevron-right')}</span>
+          </button>
         </div>
-        <div id="pane-group" class="hidden">
-          <p class="muted" style="font-size:13px;margin-bottom:10px">Create a group chat with a custom group photo, friends list picker, and permissions.</p>
-          <button type="button" class="btn btn-primary btn-block" id="launch-full-group-btn">${icon('users')} Open Group Builder</button>
+
+        <div id="nc-advanced-wrap" class="grouped-card-list hidden" style="padding:12px 14px">
+          <div class="tabs" id="new-tabs" style="padding:0 0 10px">
+            <button data-tab="dm" class="active">Direct ID</button>
+            <button data-tab="channel">Channel</button>
+            <button data-tab="community">Community</button>
+            <button data-tab="join">Join Code</button>
+          </div>
+          <div id="new-error" class="alert alert-error hidden"></div>
+          <div id="pane-dm">
+            <label class="field"><span class="field-label">DARK CHAT ID</span>
+              <input class="input" id="dm-novaid" placeholder="Enter DARK CHAT ID" autocomplete="off"></label>
+          </div>
+          <div id="pane-channel" class="hidden">
+            <label class="field"><span class="field-label">Channel name</span>
+              <input class="input" id="channel-name" placeholder="Announcements"></label>
+          </div>
+          <div id="pane-community" class="hidden">
+            <label class="field"><span class="field-label">Community name</span>
+              <input class="input" id="community-name" placeholder="Tech / Gaming / Neighborhood"></label>
+            <label class="field" style="margin-top:8px"><span class="field-label">Community description</span>
+              <input class="input" id="community-desc" placeholder="Announcements and topic groups for all members"></label>
+          </div>
+          <div id="pane-join" class="hidden">
+            <label class="field"><span class="field-label">Invite code</span>
+              <input class="input" id="join-code" placeholder="e.g. AB3D7KQ"></label>
+          </div>
+          <button class="btn btn-primary btn-block" id="new-submit" style="margin-top:10px">Continue</button>
         </div>
-        <div id="pane-channel" class="hidden">
-          <label class="field"><span class="field-label">Channel name</span>
-            <input class="input" id="channel-name" placeholder="Announcements"></label>
-        </div>
-        <div id="pane-community" class="hidden">
-          <label class="field"><span class="field-label">Community name</span>
-            <input class="input" id="community-name" placeholder="Tech / Gaming / Neighborhood"></label>
-          <label class="field"><span class="field-label">Community description</span>
-            <input class="input" id="community-desc" placeholder="Announcements and topic groups for all members"></label>
-        </div>
-        <div id="pane-join" class="hidden">
-          <label class="field"><span class="field-label">Invite code</span>
-            <input class="input" id="join-code" placeholder="e.g. AB3D7KQ"></label>
+
+        <div class="nc-contacts-section">
+          <div class="nc-section-hint">Tap on a contact to start a conversation</div>
+          <label class="search sheet-search-inline" for="nc-contact-filter">
+            ${icon('search')}
+            <input id="nc-contact-filter" type="search" placeholder="Search" autocomplete="off">
+          </label>
+          <div id="nc-quick-contacts" class="grouped-card-list" style="margin-top:10px"></div>
         </div>
       </div>`,
-    footer: `<div class="sheet-pad"><button class="btn btn-primary btn-block" id="new-submit">Continue</button></div>`,
     onMount(sheet) {
+      const advWrap = sheet.querySelector('#nc-advanced-wrap');
       const tabs = sheet.querySelector('#new-tabs');
       const panes = {
         dm: sheet.querySelector('#pane-dm'),
-        group: sheet.querySelector('#pane-group'),
         channel: sheet.querySelector('#pane-channel'),
         community: sheet.querySelector('#pane-community'),
         join: sheet.querySelector('#pane-join')
@@ -948,41 +1019,84 @@ export function openNewChatSheet() {
         box.textContent = msg || '';
         box.classList.toggle('hidden', !msg);
       };
-      sheet.querySelector('#launch-full-group-btn')?.addEventListener('click', () => {
+
+      sheet.querySelector('#nc-new-group-call')?.addEventListener('click', () => {
+        closeSheet();
+        emit('calls:group-picker');
+      });
+      sheet.querySelector('#nc-create-group')?.addEventListener('click', () => {
         closeSheet();
         openNewGroupSheet();
       });
-      sheet.querySelector('#open-notes-btn')?.addEventListener('click', async () => {
-        showError('');
-        try {
-          if (!state.me?.novaId) throw new ApiError('Sign in first');
-          setBusy(sheet.querySelector('#new-submit'), true, 'Opening...');
-          const res = await api.createDm(state.me.novaId);
-          await refreshConversations();
-          closeSheet();
-          const conv = state.conversations.find((c) => c.id === res.conversationId);
-          if (conv) emit('chat:open', conv);
-          else toast('Saved Messages ready');
-        } catch (err) {
-          showError(err.message || 'Could not open Saved Messages');
-        } finally {
-          setBusy(sheet.querySelector('#new-submit'), false);
+      sheet.querySelector('#nc-add-contact-toggle')?.addEventListener('click', () => {
+        advWrap?.classList.toggle('hidden');
+        if (!advWrap?.classList.contains('hidden')) {
+          sheet.querySelector('#dm-novaid')?.focus();
         }
       });
-      tabs.addEventListener('click', (e) => {
+      sheet.querySelector('#open-notes-btn')?.addEventListener('click', async () => {
+        closeSheet();
+        await openNotesToSelf();
+      });
+
+      const renderQuickContacts = () => {
+        const host = sheet.querySelector('#nc-quick-contacts');
+        if (!host) return;
+        const q = (sheet.querySelector('#nc-contact-filter')?.value || '').trim().toLowerCase();
+        const filtered = quickContacts.filter((u) => {
+          const hay = `${u.displayName} ${u.novaId}`.toLowerCase();
+          return !q || hay.includes(q);
+        });
+        if (!filtered.length) {
+          host.innerHTML = `<div class="empty" style="padding:20px 12px">
+            <div class="title">${q ? 'No matching contacts' : 'No contacts yet'}</div>
+            <div class="muted" style="font-size:12.5px">Tap "Start chat by DARK CHAT ID" above or explore Contacts.</div>
+          </div>`;
+          return;
+        }
+        host.innerHTML = filtered.map((u) => `
+          <button type="button" class="option" data-nc-uid="${escapeHtml(u.novaId)}">
+            ${avatar(u, { size: 'sm' })}
+            <span class="option-copy"><b>${escapeHtml(u.displayName)}</b><small>${escapeHtml(u.novaId || '')}</small></span>
+            <span class="chevron">${icon('chevron-right')}</span>
+          </button>`).join('');
+        host.querySelectorAll('[data-nc-uid]').forEach((row) => {
+          row.addEventListener('click', async () => {
+            const nid = row.dataset.ncUid;
+            if (!nid) return;
+            row.disabled = true;
+            try {
+              const res = await api.createDm(nid);
+              await refreshConversations();
+              closeSheet();
+              const conv = state.conversations.find((c) => c.id === res.conversationId);
+              if (conv) emit('chat:open', conv);
+            } catch (err) {
+              if (err instanceof ApiError && err.data?.requiresMessageRequest && err.data?.targetUser) {
+                closeSheet();
+                emit('message-request:compose', { targetUser: err.data.targetUser });
+                return;
+              }
+              toast(err?.message || 'Could not open chat');
+              row.disabled = false;
+            }
+          });
+        });
+      };
+
+      sheet.querySelector('#nc-contact-filter')?.addEventListener('input', renderQuickContacts);
+      renderQuickContacts();
+
+      tabs?.addEventListener('click', (e) => {
         const btn = e.target.closest('button');
         if (!btn) return;
         mode = btn.dataset.tab;
-        if (mode === 'group') {
-          closeSheet();
-          openNewGroupSheet();
-          return;
-        }
         tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
         Object.entries(panes).forEach(([key, pane]) => pane.classList.toggle('hidden', key !== mode));
         showError('');
       });
-      sheet.querySelector('#new-submit').addEventListener('click', async (e) => {
+
+      sheet.querySelector('#new-submit')?.addEventListener('click', async (e) => {
         const btn = e.currentTarget;
         showError('');
         try {

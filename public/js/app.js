@@ -8,15 +8,15 @@ import { initAuth, showAuth, hideAuth, logout } from './auth.js';
 import { initChats, refreshConversations, showChatsLoading, showChatsError, renderMeHeader, exitArchiveMode, renderChats, loadFolders, renderFolderTabs } from './chats.js';
 import { initChat, openConversation, closeConversation, scrollToMessageDeep } from './chat.js';
 import { initStatus, loadStatuses } from './status.js';
-import { initDiscover, loadDiscover, openSavedMessages } from './discover.js';
+import { initDiscover, loadDiscover, openSavedMessages, renderMeHub } from './discover.js';
 import { initPosts, loadPosts, isPostDetailOpen, closePostDetail } from './posts.js';
 import { initProfile, renderProfile } from './profile.js';
-import { initSettings, loadProfileSettings } from './settings.js';
+import { initSettings, loadProfileSettings, renderSettingsScreen, applyThemePreferences } from './settings.js';
 import { initAdmin, openAdminPanel } from './admin.js';
 import { initNotifications, refreshUnread } from './notifications.js';
 import { initFriends, loadFriendsData, openFriendsScreen } from './friends.js';
 import { initMessageRequests, loadMessageRequests, openMessageRequestsScreen } from './messageRequests.js';
-import { initCalls } from './calls.js';
+import { initCalls, loadCallsHistory } from './calls.js';
 import { initViewport } from './viewport.js';
 import { applyActiveWallpaper } from './wallpaper.js';
 import { openSupportHub } from './support.js';
@@ -24,9 +24,11 @@ import { initAi, openAiChatPane, closeAiChat, isAiChatOpen, preloadAiSummary } f
 
 const SCREENS = {
   chats: '#screen-chats',
+  calls: '#screen-calls',
   status: '#screen-status',
   posts: '#screen-posts',
   discover: '#screen-discover',
+  settings: '#screen-settings',
   profile: '#screen-profile',
   'friend-requests': '#screen-friend-requests',
   'message-requests': '#screen-message-requests'
@@ -107,9 +109,11 @@ export function showTab(name) {
   emit('tab:show', name);
 
   // Lazy-load data only on tab view
+  if (name === 'calls') loadCallsHistory();
   if (name === 'status') loadStatuses();
   if (name === 'posts') loadPosts();
-  if (name === 'discover') loadDiscover();
+  if (name === 'discover') { renderMeHub(); loadDiscover(); }
+  if (name === 'settings') renderSettingsScreen(null);
   if (name === 'profile') renderProfile();
   if (name === 'friend-requests') loadFriendsData();
   if (name === 'message-requests') loadMessageRequests();
@@ -345,10 +349,13 @@ function wireChrome() {
   });
   document.getElementById('drawer-profile-btn')?.addEventListener('click', () => { closeDrawer(); showTab('profile'); });
   document.getElementById('drawer-settings')?.addEventListener('click', () => {
-    closeDrawer(); showTab('profile');
-    requestAnimationFrame(() => document.getElementById('profile-settings-action')?.click());
+    closeDrawer();
+    showTab('settings');
   });
-  document.getElementById('drawer-calls')?.addEventListener('click', () => { closeDrawer(); toast('Open a conversation to start a call'); });
+  document.getElementById('drawer-calls')?.addEventListener('click', () => {
+    closeDrawer();
+    showTab('calls');
+  });
   document.getElementById('drawer-saved')?.addEventListener('click', () => { closeDrawer(); openSavedMessages(); });
   document.getElementById('drawer-support')?.addEventListener('click', () => { closeDrawer(); openSupportHub(); });
   document.getElementById('drawer-install')?.addEventListener('click', () => { closeDrawer(); promptInstall(); });
@@ -360,11 +367,15 @@ function wireChrome() {
     else showTab(tab);
   }));
   document.getElementById('drawer-ai')?.addEventListener('click', () => { closeDrawer(); openAiAssistant(); });
+  document.getElementById('header-status-btn')?.addEventListener('click', () => showTab('status'));
+  document.getElementById('header-status-quick-btn')?.addEventListener('click', () => showTab('status'));
   document.getElementById('header-updates-btn')?.addEventListener('click', () => showTab('posts'));
+  document.getElementById('header-updates-quick-btn')?.addEventListener('click', () => showTab('posts'));
   document.getElementById('chats-more-ai-btn')?.addEventListener('click', () => {
     document.getElementById('chats-more-menu')?.classList.add('hidden');
     openAiAssistant();
   });
+  document.getElementById('status-back-btn')?.addEventListener('click', () => showTab('chats'));
   document.getElementById('posts-back-btn')?.addEventListener('click', () => showTab('chats'));
   document.getElementById('archive-back-btn')?.addEventListener('click', () => exitArchiveMode());
   document.getElementById('drawer-admin')?.addEventListener('click', () => {
@@ -442,6 +453,7 @@ function wireEvents() {
   on('me:updated', (user) => {
     renderMeHeader();
     renderProfile(true);
+    if (currentTab === 'settings') renderSettingsScreen(null);
     emit('conversations:changed');
     if (user && user.id) applyUserProfileUpdate(user);
   });
@@ -553,6 +565,7 @@ function ensureModulesInitialized() {
 }
 
 async function boot() {
+  applyThemePreferences();
   initViewport();
   wireConnectivity();
   wireInstallPrompt();
@@ -611,7 +624,7 @@ async function boot() {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js?v=18', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/sw.js?v=19', { updateViaCache: 'none' })
       .then((reg) => reg.update().catch(() => {}))
       .catch(() => { /* SW optional */ });
   });

@@ -9,24 +9,24 @@
 <link rel="shortcut icon" href="favicon.ico?v=5">
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=5">
 <link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#050507">
+<meta name="theme-color" content="#f2f3f7">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="DARK CHAT">
 <!-- Set content to your live API root including /api, e.g. /api -->
 <meta name="api-base" content="/api">
-<meta name="color-scheme" content="dark light">
+<meta name="color-scheme" content="light dark">
 <meta property="og:title" content="DARK CHAT">
 <meta property="og:description" content="Real-time messaging platform with DMs, groups, channels, statuses and posts">
 <meta property="og:image" content="icons/icon-512.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/app.css?v=11">
-<link rel="stylesheet" href="css/reference-upgrade.css?v=14">
+<link rel="stylesheet" href="css/app.css?v=12">
+<link rel="stylesheet" href="css/reference-upgrade.css?v=15">
 </head>
-<body>
+<body class="theme-light">
 
 <!-- ============================================================= -->
 <!-- ICON SPRITE - inline SVG, stroke icons (Lucide-style paths)    -->
@@ -113,6 +113,10 @@
     <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/><path d="M19 3v4M21 5h-4M5 17v4M7 19H3"/></symbol>
     <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m7 9 3 3-3 3M12.5 15H17"/></symbol>
     <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx=".6"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+    <symbol id="i-keypad" viewBox="0 0 24 24"><circle cx="6.5" cy="5.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="5.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="17.5" cy="5.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="6.5" cy="11" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="11" r="1.4" fill="currentColor" stroke="none"/><circle cx="17.5" cy="11" r="1.4" fill="currentColor" stroke="none"/><circle cx="6.5" cy="16.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="16.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="17.5" cy="16.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="21" r="1.2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-phone-plus" viewBox="0 0 24 24"><path d="M6.5 3h-2A1.5 1.5 0 0 0 3 4.5C3 12.5 11.5 21 19.5 21a1.5 1.5 0 0 0 1.5-1.5v-2a1.4 1.4 0 0 0-1.1-1.4l-3-.6a1.4 1.4 0 0 0-1.4.5l-.9 1.1a13.5 13.5 0 0 1-6.2-6.2l1.1-.9a1.4 1.4 0 0 0 .5-1.4l-.6-3A1.4 1.4 0 0 0 6.5 3Z"/><path d="M17 4v6M14 7h6"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4.5M12 8h.01"/></symbol>
+    <symbol id="i-backspace" viewBox="0 0 24 24"><path d="M21 6H9l-6 6 6 6h12a1.5 1.5 0 0 0 1.5-1.5v-9A1.5 1.5 0 0 0 21 6Z"/><path d="m12.5 9.5 5 5M17.5 9.5l-5 5"/></symbol>
   </defs>
 </svg>
 
@@ -226,8 +230,14 @@
         </div>
       </div>
       <div class="header-actions">
+        <button type="button" class="icon-btn header-circle-btn" id="header-status-quick-btn" aria-label="Status updates" title="Status">
+          <svg class="icon"><use href="#i-status"></use></svg>
+        </button>
+        <button type="button" class="icon-btn header-circle-btn" id="header-updates-quick-btn" aria-label="Updates feed" title="Updates">
+          <svg class="icon"><use href="#i-updates"></use></svg>
+        </button>
         <div class="header-menu-anchor" id="chats-more-wrap">
-          <button type="button" class="icon-btn header-more-btn" id="chats-more-btn" aria-label="More options" aria-haspopup="menu" aria-expanded="false" aria-controls="chats-more-menu" title="More options">
+          <button type="button" class="icon-btn header-more-btn header-circle-btn" id="chats-more-btn" aria-label="More options" aria-haspopup="menu" aria-expanded="false" aria-controls="chats-more-menu" title="More options">
             <svg class="icon"><use href="#i-more-vertical"></use></svg>
             <span class="badge hidden" id="chats-more-badge">0</span>
           </button>
@@ -262,6 +272,10 @@
               <span class="header-submenu-icon"><svg class="icon"><use href="#i-sparkles"></use></svg></span>
               <span class="header-submenu-label">AI Assistant</span>
             </button>
+            <button type="button" class="header-submenu-item" id="header-status-btn" role="menuitem">
+              <span class="header-submenu-icon"><svg class="icon"><use href="#i-status"></use></svg></span>
+              <span class="header-submenu-label">Status &amp; Channels</span>
+            </button>
             <button type="button" class="header-submenu-item" id="header-updates-btn" role="menuitem">
               <span class="header-submenu-icon"><svg class="icon"><use href="#i-updates"></use></svg></span>
               <span class="header-submenu-label">Updates</span>
@@ -270,9 +284,9 @@
         </div>
       </div>
     </header>
-    <label class="search" for="chats-search">
+    <label class="search floating-search-pill" for="chats-search">
       <svg class="icon"><use href="#i-search"></use></svg>
-      <input id="chats-search" type="search" placeholder="Search conversations" autocomplete="off">
+      <input id="chats-search" type="search" placeholder="Search" autocomplete="off">
     </label>
     <div class="folders-bar-wrap" id="chat-folders-row">
       <div class="chips folders-chips" id="chat-filters">
@@ -288,16 +302,50 @@
     </div>
     <div class="request-quick-strip hidden" id="chats-requests-strip"></div>
     <div class="content scroll" id="chats-list" aria-live="polite"></div>
+    <button type="button" class="fab-primary" id="chats-new-fab" aria-label="New conversation" title="New conversation">
+      <svg class="icon"><use href="#i-plus"></use></svg>
+    </button>
+  </section>
+
+  <!-- CALLS -->
+  <section class="screen screen-list" id="screen-calls" data-screen="calls" aria-label="Calls" hidden>
+    <header class="header">
+      <div class="header-left"><div class="header-title">Calls</div></div>
+      <div class="header-actions">
+        <button type="button" class="icon-btn header-circle-btn" id="calls-keypad-top-btn" aria-label="Open keypad" title="Keypad">
+          <svg class="icon"><use href="#i-keypad"></use></svg>
+        </button>
+        <button type="button" class="icon-btn header-circle-btn" id="calls-refresh-btn" aria-label="Refresh calls" title="Refresh">
+          <svg class="icon"><use href="#i-refresh"></use></svg>
+        </button>
+      </div>
+    </header>
+    <label class="search floating-search-pill" for="calls-search">
+      <svg class="icon"><use href="#i-search"></use></svg>
+      <input id="calls-search" type="search" placeholder="Search calls" autocomplete="off">
+    </label>
+    <div class="content scroll" id="calls-list" aria-live="polite"></div>
+    <div class="calls-fab-stack">
+      <button type="button" class="fab-secondary" id="calls-new-fab" aria-label="Start a call" title="Start a call">
+        <svg class="icon"><use href="#i-phone-plus"></use></svg>
+      </button>
+      <button type="button" class="fab-secondary" id="calls-keypad-fab" aria-label="Open keypad" title="Keypad">
+        <svg class="icon"><use href="#i-keypad"></use></svg>
+      </button>
+    </div>
   </section>
 
   <!-- STATUS -->
   <section class="screen screen-list" id="screen-status" data-screen="status" aria-label="Status" hidden>
     <header class="header">
       <div class="header-left">
+        <button type="button" class="icon-btn back" id="status-back-btn" aria-label="Back to Chats" title="Back to Chats">
+          <svg class="icon"><use href="#i-arrow-left"></use></svg>
+        </button>
         <div class="header-title">Status</div>
       </div>
       <div class="header-actions">
-        <button class="icon-btn" id="new-status-btn" aria-label="Create status" title="Create status">
+        <button class="icon-btn header-circle-btn" id="new-status-btn" aria-label="Create status" title="Create status">
           <svg class="icon"><use href="#i-camera-plus"></use></svg>
         </button>
       </div>
@@ -353,23 +401,29 @@
     </form>
   </section>
 
-  <!-- DISCOVER -->
-  <section class="screen screen-list" id="screen-discover" data-screen="discover" aria-label="Discover" hidden>
+  <!-- DISCOVER / CONTACTS -->
+  <section class="screen screen-list" id="screen-discover" data-screen="discover" aria-label="Contacts" hidden>
     <header class="header">
       <div class="header-left"><div class="header-title">Contacts</div></div>
       <div class="header-actions">
-        <button class="icon-btn" id="discover-friend-req-btn" aria-label="Friends Requests" title="Friends Requests">
+        <button class="icon-btn header-circle-btn" id="discover-friend-req-btn" aria-label="Friends Requests" title="Friends Requests">
           <svg class="icon"><use href="#i-user-plus"></use></svg>
           <span class="badge hidden" id="discover-friend-req-badge">0</span>
         </button>
       </div>
     </header>
-    <label class="search" for="discover-search">
+    <label class="search floating-search-pill" for="discover-search">
       <svg class="icon"><use href="#i-search"></use></svg>
-      <input id="discover-search" type="search" placeholder="Search people by name or DARK CHAT ID" autocomplete="off">
+      <input id="discover-search" type="search" placeholder="Search" autocomplete="off">
     </label>
-    <div class="discover-count" id="discover-count" aria-live="polite"></div>
-    <div class="content scroll" id="discover-list" aria-live="polite"></div>
+    <div class="content scroll" id="discover-scroll">
+      <div id="discover-me-hub"></div>
+      <div class="discover-count" id="discover-count" aria-live="polite"></div>
+      <div id="discover-list" aria-live="polite"></div>
+    </div>
+    <button type="button" class="fab-primary" id="discover-add-fab" aria-label="Add contact or send friend request" title="Add friend by DARK CHAT ID">
+      <svg class="icon"><use href="#i-plus"></use></svg>
+    </button>
   </section>
 
   <!-- FRIENDS REQUESTS -->
@@ -417,9 +471,22 @@
     <div class="content scroll" id="mr-list" aria-live="polite"></div>
   </section>
 
-  <!-- PROFILE -->
+  <!-- PROFILE (UNTOUCHED) -->
   <section class="screen screen-list" id="screen-profile" data-screen="profile" aria-label="Profile" hidden>
     <div class="content scroll" id="profile-content"></div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section class="screen screen-list" id="screen-settings" data-screen="settings" aria-label="Settings" hidden>
+    <header class="header" id="settings-screen-header">
+      <div class="header-left">
+        <button type="button" class="icon-btn back hidden" id="settings-sub-back" aria-label="Back to Settings" title="Back">
+          <svg class="icon"><use href="#i-arrow-left"></use></svg>
+        </button>
+        <div class="header-title" id="settings-screen-title">Settings</div>
+      </div>
+    </header>
+    <div class="content scroll" id="settings-content" aria-live="polite"></div>
   </section>
 
   <!-- CHAT (conversation) -->
@@ -752,11 +819,10 @@
     <div class="nav-brand-rail" aria-hidden="true">
       <img src="assets/logo.jpg?v=5" alt="DARK CHAT">
     </div>
-    <button class="nav" data-tab="status"><span class="nav-pill"><svg class="icon"><use href="#i-status"></use></svg><small>Status</small></span></button>
-    <button class="nav" data-tab="discover"><span class="nav-pill"><svg class="icon"><use href="#i-users"></use></svg><small>Contacts</small></span></button>
     <button class="nav active" data-tab="chats"><span class="nav-pill"><svg class="icon"><use href="#i-message-dot"></use></svg><small>Chats</small><span class="nav-dot hidden" id="nav-dot-chats"></span></span></button>
-    <button class="nav" data-tab="posts"><span class="nav-pill"><svg class="icon"><use href="#i-updates"></use></svg><small>Updates</small></span></button>
-    <button class="nav" data-tab="profile"><span class="nav-pill"><svg class="icon"><use href="#i-settings"></use></svg><small>Settings</small></span></button>
+    <button class="nav" data-tab="calls"><span class="nav-pill"><svg class="icon"><use href="#i-phone"></use></svg><small>Calls</small></span></button>
+    <button class="nav" data-tab="discover"><span class="nav-pill"><svg class="icon"><use href="#i-users"></use></svg><small>Contacts</small></span></button>
+    <button class="nav" data-tab="settings"><span class="nav-pill"><svg class="icon"><use href="#i-settings"></use></svg><small>Settings</small></span></button>
   </nav>
 </div>
 
@@ -806,6 +872,6 @@
 
 <div class="toast-host" id="toast-host" aria-live="polite"></div>
 
-<script type="module" src="js/app.js?v=18"></script>
+<script type="module" src="js/app.js?v=19"></script>
 </body>
 </html>

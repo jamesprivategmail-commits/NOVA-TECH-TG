@@ -632,37 +632,45 @@ async function boot() {
     await onSignedIn();
   } catch (err) {
     if (state.sessionEpoch !== bootEpoch) return;
-    // Only allow offline cached fallback on transient network/server errors
-    if (hadCachedMe && state.me && err?.status === 0) {
+    const isTransient = err?.status === 0 || (typeof err?.status === 'number' && err.status >= 500);
+    // Allow offline/resilient cached fallback on transient network or 5xx server errors
+    if (hadCachedMe && state.me && isTransient) {
       await onSignedIn();
-      const revalidateOnOnline = async () => {
-        off('connectivity:online', revalidateOnOnline);
+      const revalidateSession = async () => {
+        off('connectivity:online', revalidateSession);
         if (state.sessionEpoch !== bootEpoch) return;
         try {
           const check = await api.session({ retries: 0, timeout: 6000 });
           if (state.sessionEpoch !== bootEpoch) return;
-          if (!check?.authenticated || !check?.user) {
+          if (check && check.authenticated === false) {
             disconnectSocket();
             closeConversation();
             forceLogout();
             return;
           }
-          if (check.token) {
-            saveToken(check.token);
-            updateSocketToken(check.token);
+          if (check?.authenticated && check?.user) {
+            if (check.token) {
+              saveToken(check.token);
+              updateSocketToken(check.token);
+            }
+            state.me = check.user;
+            saveCachedMe(check.user);
+            emit('me:updated', check.user);
+            emit('data:refresh-conversations');
           }
-          state.me = check.user;
-          saveCachedMe(check.user);
-          emit('me:updated', check.user);
-          emit('data:refresh-conversations');
         } catch {
           // still offline or transient error
         }
       };
-      on('connectivity:online', revalidateOnOnline);
-    } else {
+      on('connectivity:online', revalidateSession);
+      if (err?.status >= 500) {
+        setTimeout(() => { void revalidateSession(); }, 5000);
+      }
+    } else if (err?.status === 401 || err?.status === 403 || !hadCachedMe) {
       clearSession();
       showAuth('login');
+    } else {
+      await onSignedIn();
     }
   }
 }

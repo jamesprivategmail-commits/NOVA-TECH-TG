@@ -5,7 +5,7 @@ const cors = require('cors');
 const path = require('path');
 const { Server } = require('socket.io');
 
-const { ensureInit } = require('./db/firebase');
+const { ensureInit, isFirestoreActive } = require('./db/firebase');
 const { flushSave, saveStoreSync } = require('./db/cacheStore');
 const authRoutes = require('./routes/auth');
 const conversationRoutes = require('./routes/conversations');
@@ -75,7 +75,16 @@ app.use('/api/calls', callRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/ai', aiRoutes);
 
-app.get('/api/health', (req, res) => res.json({ ok: true, name: 'DARK CHAT', backend: 'firebase' }));
+app.get('/api/health', (req, res) => {
+  const firestoreActive = isFirestoreActive();
+  res.json({
+    ok: true,
+    name: 'DARK CHAT',
+    backend: 'firebase',
+    firestoreActive,
+    persistenceMode: firestoreActive ? 'firestore' : 'local-ephemeral'
+  });
+});
 
 // SPA fallback
 app.get('*', (req, res) => {

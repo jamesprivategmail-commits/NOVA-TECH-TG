@@ -2,6 +2,7 @@ const express = require('express');
 const {
   getConversationsForUser,
   getConversationById,
+  getConversationByInviteCode,
   createConversation,
   findDmBetween,
   findNotesForUser,
@@ -232,27 +233,7 @@ router.post('/join', async (req, res) => {
     const { inviteCode } = req.body;
     if (!inviteCode) return res.status(400).json({ error: 'Invite code is required' });
 
-    const normalizedCode = inviteCode.trim().toUpperCase();
-    const cacheStore = require('../db/cacheStore');
-    let conv = cacheStore.getAllConversations().find(
-      (c) => String(c.invite_code || '').toUpperCase() === normalizedCode
-    ) || null;
-
-    if (!conv) {
-      const { collection, query, where, getDocs } = require('firebase/firestore');
-      const { ensureInit } = require('../db/firebase');
-      const db = await ensureInit();
-      if (db) {
-        const q = query(
-          collection(db, 'conversations'),
-          where('invite_code', '==', normalizedCode)
-        );
-        const snap = await getDocs(q);
-        if (!snap.empty) {
-          conv = snap.docs[0].data();
-        }
-      }
-    }
+    const conv = await getConversationByInviteCode(inviteCode);
     if (!conv) return res.status(404).json({ error: 'Invalid invite code' });
 
     await addConversationMember(conv.id, req.user.id, 'member');

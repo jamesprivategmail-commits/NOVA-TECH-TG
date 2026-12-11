@@ -49,14 +49,15 @@ function getTokenFromRequest(req) {
 async function resolveAuthUser(req) {
   const token = getTokenFromRequest(req);
   if (!token) return null;
+  let payload;
   try {
-    const payload = verifyJwtToken(token);
-    const user = await getUserById(payload.id);
-    if (!user || user.is_banned) return { payload, user, banned: Boolean(user?.is_banned) };
-    return { payload, user, banned: false };
+    payload = verifyJwtToken(token);
   } catch {
     return null;
   }
+  const user = await getUserById(payload.id);
+  if (!user || user.is_banned) return { payload, user, banned: Boolean(user?.is_banned) };
+  return { payload, user, banned: false };
 }
 
 async function requireAuth(req, res, next) {

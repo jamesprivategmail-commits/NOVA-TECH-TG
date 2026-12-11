@@ -173,8 +173,7 @@ router.get('/session', async (req, res) => {
     return res.json({ authenticated: true, token, user: publicUser(resolved.user, { friendsCount }) });
   } catch (err) {
     console.error('Session check error:', err);
-    clearSessionCookie(req, res);
-    return res.json({ authenticated: false, user: null });
+    return res.status(503).json({ error: 'Temporary session check error' });
   }
 });
 

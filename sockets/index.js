@@ -33,11 +33,12 @@ function initSockets(io) {
 
   if (!reminderIntervalStarted) {
     reminderIntervalStarted = true;
-    setInterval(() => {
+    const timer = setInterval(() => {
       processDueReminders(io).catch((err) => {
         console.warn('Reminder ticker error:', err.message);
       });
     }, 15000);
+    if (typeof timer.unref === 'function') timer.unref();
   }
 
   // Auth middleware for socket connections

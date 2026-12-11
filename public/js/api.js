@@ -414,8 +414,13 @@ async function streamSsePost(path, body, { signal = null, onEvent = null } = {},
     let errData = null;
     try { errData = await res.json(); } catch { /* ignore */ }
     const errMessage = (errData && errData.error) || `Request failed (${res.status})`;
-    if (res.status === 401) {
-      emit('auth:expired', {});
+    const outsideLoginGrace = !state.lastLoginAt || (Date.now() - state.lastLoginAt > 8000);
+    if (res.status === 401 && outsideLoginGrace) {
+      const epoch = state.sessionEpoch;
+      const recovered = await verifyOrRecoverSession(epoch);
+      if (recovered === false && epoch === state.sessionEpoch) {
+        emit('auth:expired', {});
+      }
     }
     throw new ApiError(errMessage, res.status, errData);
   }

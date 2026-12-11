@@ -62,8 +62,30 @@ const OperationType = {
   WRITE: 'write',
 };
 
+function stripUndefined(value) {
+  if (value === undefined) return undefined;
+  if (value === null || typeof value !== 'object') return value;
+  if (value instanceof Date) return value.toISOString();
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefined(item)).filter((item) => item !== undefined);
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== null && proto !== Object.prototype) return value;
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (v === undefined) continue;
+    const cleaned = stripUndefined(v);
+    if (cleaned !== undefined) out[k] = cleaned;
+  }
+  return out;
+}
+
 function canUseFirestore() {
   return Boolean(firestoreDb && firebaseAuth?.currentUser);
+}
+
+function isFirestoreActive() {
+  return canUseFirestore();
 }
 
 function handleFirestoreError(error, operationType, path = null) {
@@ -130,7 +152,10 @@ async function ensureInit() {
 
       if (firebaseAuth?.currentUser) {
         console.log('✅ Firebase initialized successfully for DARK CHAT (database:', dbId, ')');
-        void syncRecentFromFirestore();
+        await Promise.race([
+          syncRecentFromFirestore(),
+          new Promise((resolve) => setTimeout(resolve, 4000))
+        ]);
       } else {
         console.log('ℹ️ DARK CHAT using local resilient store (database:', dbId, '- Firebase service auth not active).');
       }
@@ -319,7 +344,7 @@ async function uploadToStorage({ data, mimeType = 'image/jpeg', filename = 'uplo
 
   // Attempt cloud sync if accessible
   if (canUseFirestore() && byteLength <= 700 * 1024) {
-    setDoc(doc(firestoreDb, 'storage_files', fileId), metadata).catch(err => {
+    setDoc(doc(firestoreDb, 'storage_files', fileId), stripUndefined(metadata)).catch(err => {
       handleFirestoreError(err, OperationType.WRITE, `storage_files/${fileId}`);
     });
   }
@@ -379,11 +404,11 @@ async function markStorageFileViewOnce(fileId, convId) {
   }
   await ensureInit();
   if (canUseFirestore()) {
-    updateDoc(doc(firestoreDb, 'storage_files', fileId), {
+    setDoc(doc(firestoreDb, 'storage_files', fileId), stripUndefined({
       visibility: 'view_once',
       viewOnce: true,
       conversationId: convId ? String(convId) : null
-    }).catch(() => {});
+    }), { merge: true }).catch(() => {});
   }
 }
 
@@ -416,7 +441,7 @@ async function createUser(userData) {
     last_seen: userData.lastSeen || now
   };
 
-  negativeUserCache.delete(String(id));
+  clearNegativeUserCache(id);
 
   // 1. Immediately store in local cache
   cacheStore.setUser(user);
@@ -424,7 +449,7 @@ async function createUser(userData) {
   // 2. Attempt Firestore sync
   await ensureInit();
   if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'users', id), user).catch(err => {
+    setDoc(doc(firestoreDb, 'users', id), stripUndefined(user)).catch(err => {
       handleFirestoreError(err, OperationType.WRITE, `users/${id}`);
     });
   }
@@ -432,14 +457,36 @@ async function createUser(userData) {
   return user;
 }
 
-const negativeUserCache = new Set();
+const NEGATIVE_USER_TTL_MS = 10 * 1000;
+const negativeUserCache = new Map();
+
+function isNegativeUserCached(id) {
+  const ts = negativeUserCache.get(String(id));
+  if (!ts) return false;
+  if (Date.now() - ts > NEGATIVE_USER_TTL_MS) {
+    negativeUserCache.delete(String(id));
+    return false;
+  }
+  return true;
+}
+
+function setNegativeUserCache(id) {
+  if (id) negativeUserCache.set(String(id), Date.now());
+}
+
+function clearNegativeUserCache(id) {
+  if (id) negativeUserCache.delete(String(id));
+}
 
 async function getUserById(id) {
   if (!id) return null;
   const strId = String(id);
   const cached = cacheStore.getUserById(strId);
-  if (cached) return cached;
-  if (negativeUserCache.has(strId)) return null;
+  if (cached) {
+    clearNegativeUserCache(strId);
+    return cached;
+  }
+  if (isNegativeUserCached(strId)) return null;
 
   await ensureInit();
   if (!canUseFirestore()) return null;
@@ -447,10 +494,11 @@ async function getUserById(id) {
     const snap = await getDoc(doc(firestoreDb, 'users', strId));
     if (snap.exists()) {
       const u = snap.data();
+      clearNegativeUserCache(strId);
       cacheStore.setUser(u);
       return u;
     } else {
-      negativeUserCache.add(strId);
+      setNegativeUserCache(strId);
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, `users/${id}`);
@@ -468,7 +516,7 @@ async function getUsersByIds(ids) {
     const cached = cacheStore.getUserById(id);
     if (cached) {
       map.set(id, cached);
-    } else if (!negativeUserCache.has(id)) {
+    } else if (!isNegativeUserCached(id)) {
       missing.push(id);
     }
   }
@@ -507,7 +555,7 @@ async function getUserByNovaId(novaId) {
       const snap = await getDocs(q);
       if (!snap.empty) {
         const u = snap.docs[0].data();
-        if (u?.id) negativeUserCache.delete(String(u.id));
+        if (u?.id) clearNegativeUserCache(u.id);
         cacheStore.setUser(u);
         return u;
       }
@@ -537,7 +585,7 @@ async function getUserByEmail(email) {
       const snap = await getDocs(q);
       if (!snap.empty) {
         const u = snap.docs[0].data();
-        if (u?.id) negativeUserCache.delete(String(u.id));
+        if (u?.id) clearNegativeUserCache(u.id);
         cacheStore.setUser(u);
         return u;
       }
@@ -568,7 +616,7 @@ async function updateUser(id, updates) {
   }
   mapped.updated_at = new Date().toISOString();
 
-  if (id) negativeUserCache.delete(String(id));
+  if (id) clearNegativeUserCache(id);
   let updated = cacheStore.updateUser(id, mapped);
   if (!updated) {
     const fetched = await getUserById(id);
@@ -579,7 +627,7 @@ async function updateUser(id, updates) {
 
   await ensureInit();
   if (canUseFirestore() && updated) {
-    setDoc(doc(firestoreDb, 'users', String(id)), updated, { merge: true }).catch(err => {
+    setDoc(doc(firestoreDb, 'users', String(id)), stripUndefined(updated), { merge: true }).catch(err => {
       handleFirestoreError(err, OperationType.WRITE, `users/${id}`);
     });
   }
@@ -783,7 +831,7 @@ async function createConversation(data) {
 
   await ensureInit();
   if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'conversations', id), conv).catch(err => {
+    setDoc(doc(firestoreDb, 'conversations', id), stripUndefined(conv)).catch(err => {
       handleFirestoreError(err, OperationType.WRITE, `conversations/${id}`);
     });
   }
@@ -939,22 +987,97 @@ async function ensureDarkPairConversation(userId) {
   });
 }
 
+async function getConversationByInviteCode(inviteCode) {
+  const normalizedCode = String(inviteCode || '').trim().toUpperCase();
+  if (!normalizedCode) return null;
+
+  const cached = cacheStore.getAllConversations().find(
+    (c) => String(c.invite_code || '').toUpperCase() === normalizedCode
+  );
+  if (cached) return cached;
+
+  await ensureInit();
+  if (!canUseFirestore()) return null;
+
+  try {
+    const q = query(
+      collection(firestoreDb, 'conversations'),
+      where('invite_code', '==', normalizedCode),
+      limit(1)
+    );
+    const snap = await getDocs(q);
+    if (!snap.empty) {
+      const conv = snap.docs[0].data();
+      if (conv && conv.id) cacheStore.setConversation(conv);
+      return conv;
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'conversations');
+  }
+  return null;
+}
+
 async function findDmBetween(user1Id, user2Id) {
+  const u1 = String(user1Id);
+  const u2 = String(user2Id);
   const all = cacheStore.getAllConversations();
   for (const c of all) {
-    if (c.type === 'dm' && c.member_ids && c.member_ids.includes(String(user1Id)) && c.member_ids.includes(String(user2Id))) {
+    if (c.type === 'dm' && c.member_ids && c.member_ids.includes(u1) && c.member_ids.includes(u2)) {
       return c;
+    }
+  }
+
+  await ensureInit();
+  if (canUseFirestore()) {
+    try {
+      const q = query(
+        collection(firestoreDb, 'conversations'),
+        where('member_ids', 'array-contains', u1)
+      );
+      const snap = await getDocs(q);
+      for (const d of snap.docs) {
+        const c = d.data();
+        if (c && c.id) {
+          cacheStore.setConversation(c);
+          if (c.type === 'dm' && Array.isArray(c.member_ids) && c.member_ids.includes(u2)) {
+            return c;
+          }
+        }
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'conversations');
     }
   }
   return null;
 }
 
 async function findNotesForUser(userId) {
+  const uid = String(userId);
   const all = cacheStore.getAllConversations();
   for (const c of all) {
     if (c.type === 'notes') {
       const members = c.member_ids || Object.keys(c.members || {});
-      if (members.map(String).includes(String(userId))) return c;
+      if (members.map(String).includes(uid)) return c;
+    }
+  }
+
+  await ensureInit();
+  if (canUseFirestore()) {
+    try {
+      const q = query(
+        collection(firestoreDb, 'conversations'),
+        where('member_ids', 'array-contains', uid)
+      );
+      const snap = await getDocs(q);
+      for (const d of snap.docs) {
+        const c = d.data();
+        if (c && c.id) {
+          cacheStore.setConversation(c);
+          if (c.type === 'notes') return c;
+        }
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'conversations');
     }
   }
   return null;
@@ -964,7 +1087,7 @@ async function updateConversation(id, updates) {
   const updated = cacheStore.updateConversation(id, updates);
   await ensureInit();
   if (canUseFirestore()) {
-    updateDoc(doc(firestoreDb, 'conversations', String(id)), updates).catch(err => {
+    setDoc(doc(firestoreDb, 'conversations', String(id)), stripUndefined(updated || updates), { merge: true }).catch(err => {
       handleFirestoreError(err, OperationType.UPDATE, `conversations/${id}`);
     });
   }
@@ -1267,15 +1390,15 @@ async function createMessage(convId, msgData) {
 
   await ensureInit();
   if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'conversations', String(convId), 'messages', id), message).catch(err => {
+    setDoc(doc(firestoreDb, 'conversations', String(convId), 'messages', id), stripUndefined(message)).catch(err => {
       handleFirestoreError(err, OperationType.WRITE, `conversations/${convId}/messages/${id}`);
     });
-    updateDoc(doc(firestoreDb, 'conversations', String(convId)), {
+    setDoc(doc(firestoreDb, 'conversations', String(convId)), stripUndefined({
       last_message: preview,
       last_message_at: now,
       last_sender_id: message.sender_id,
       members
-    }).catch(err => {
+    }), { merge: true }).catch(err => {
       handleFirestoreError(err, OperationType.UPDATE, `conversations/${convId}`);
     });
   }
@@ -1415,7 +1538,7 @@ async function cleanupExpiredViewOnceMedia() {
 
 setInterval(() => {
   cleanupExpiredViewOnceMedia().catch(() => {});
-}, 5 * 60 * 1000);
+}, 5 * 60 * 1000).unref();
 
 async function getMessages(convId, { limitCount = 50, beforeTime = null, userId = null } = {}) {
   await ensureInit();
@@ -1518,7 +1641,7 @@ async function updateMessage(convId, messageId, updates) {
   const updated = cacheStore.updateMessage(convId, messageId, updates);
   await ensureInit();
   if (canUseFirestore()) {
-    updateDoc(doc(firestoreDb, 'conversations', String(convId), 'messages', String(messageId)), updates).catch(err => {
+    setDoc(doc(firestoreDb, 'conversations', String(convId), 'messages', String(messageId)), stripUndefined(updated || updates), { merge: true }).catch(err => {
       handleFirestoreError(err, OperationType.UPDATE, `conversations/${convId}/messages/${messageId}`);
     });
   }
@@ -1527,11 +1650,12 @@ async function updateMessage(convId, messageId, updates) {
 
 async function markConversationRead(convId, readerUserId) {
   const readAt = new Date().toISOString();
+  const uid = String(readerUserId);
   const conv = cacheStore.getConversationById(convId);
   if (conv) {
     const members = { ...(conv.members || {}) };
-    members[readerUserId] = {
-      ...(members[readerUserId] || {}),
+    members[uid] = {
+      ...(members[uid] || {}),
       last_read_at: readAt,
       unread_count: 0,
       marked_unread: false
@@ -1541,7 +1665,7 @@ async function markConversationRead(convId, readerUserId) {
 
   const msgs = cacheStore.getMessages(convId);
   const messageIds = msgs
-    .filter(m => String(m.sender_id) !== String(readerUserId) && !m.read_at)
+    .filter(m => String(m.sender_id) !== uid && !m.read_at)
     .map(m => m.id);
 
   for (const id of messageIds) {
@@ -1550,11 +1674,15 @@ async function markConversationRead(convId, readerUserId) {
 
   await ensureInit();
   if (canUseFirestore()) {
-    updateDoc(doc(firestoreDb, 'conversations', String(convId)), {
-      [`members.${readerUserId}.last_read_at`]: readAt,
-      [`members.${readerUserId}.unread_count`]: 0,
-      [`members.${readerUserId}.marked_unread`]: false
-    }).catch(err => {
+    setDoc(doc(firestoreDb, 'conversations', String(convId)), {
+      members: {
+        [uid]: {
+          last_read_at: readAt,
+          unread_count: 0,
+          marked_unread: false
+        }
+      }
+    }, { merge: true }).catch(err => {
       handleFirestoreError(err, OperationType.UPDATE, `conversations/${convId}`);
     });
   }
@@ -1565,10 +1693,11 @@ async function markConversationRead(convId, readerUserId) {
 async function markConversationUnread(convId, userId) {
   const conv = await getConversationById(convId);
   if (!conv) return null;
+  const uid = String(userId);
   const members = { ...(conv.members || {}) };
-  const current = members[userId] || {};
+  const current = members[uid] || {};
   const nextCount = Math.max(1, Number(current.unread_count || 0));
-  members[userId] = {
+  members[uid] = {
     ...current,
     unread_count: nextCount,
     marked_unread: true
@@ -1576,10 +1705,14 @@ async function markConversationUnread(convId, userId) {
   cacheStore.updateConversation(convId, { members });
   await ensureInit();
   if (canUseFirestore()) {
-    updateDoc(doc(firestoreDb, 'conversations', String(convId)), {
-      [`members.${userId}.unread_count`]: nextCount,
-      [`members.${userId}.marked_unread`]: true
-    }).catch(err => {
+    setDoc(doc(firestoreDb, 'conversations', String(convId)), {
+      members: {
+        [uid]: {
+          unread_count: nextCount,
+          marked_unread: true
+        }
+      }
+    }, { merge: true }).catch(err => {
       handleFirestoreError(err, OperationType.UPDATE, `conversations/${convId}`);
     });
   }
@@ -1725,7 +1858,7 @@ async function createStatus({ userId, content, bgColor, mediaUrl, mediaType, med
 
   await ensureInit();
   if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'statuses', id), status).catch(err => {
+    setDoc(doc(firestoreDb, 'statuses', id), stripUndefined(status)).catch(err => {
       handleFirestoreError(err, OperationType.WRITE, `statuses/${id}`);
     });
   }
@@ -1826,9 +1959,9 @@ async function markStatusViewed(statusId, viewerUserId) {
     cacheStore.updateStatus(statusId, { viewers });
     await ensureInit();
     if (canUseFirestore()) {
-      updateDoc(doc(firestoreDb, 'statuses', String(statusId)), {
-        viewers: arrayUnion(String(viewerUserId))
-      }).catch(err => {
+      setDoc(doc(firestoreDb, 'statuses', String(statusId)), {
+        viewers
+      }, { merge: true }).catch(err => {
         handleFirestoreError(err, OperationType.UPDATE, `statuses/${statusId}`);
       });
     }
@@ -1880,7 +2013,7 @@ async function cleanupExpiredStatuses() {
 }
 
 // Clean up expired statuses periodically every 60 seconds
-setInterval(cleanupExpiredStatuses, 60 * 1000);
+setInterval(cleanupExpiredStatuses, 60 * 1000).unref();
 
 async function reactToStatus(statusId, userId, emoji) {
   const s = cacheStore.getStatusById(statusId);
@@ -1893,7 +2026,7 @@ async function reactToStatus(statusId, userId, emoji) {
   cacheStore.updateStatus(statusId, { reactions });
   await ensureInit();
   if (canUseFirestore()) {
-    updateDoc(doc(firestoreDb, 'statuses', String(statusId)), { reactions }).catch(err => {
+    setDoc(doc(firestoreDb, 'statuses', String(statusId)), { reactions }, { merge: true }).catch(err => {
       handleFirestoreError(err, OperationType.UPDATE, `statuses/${statusId}`);
     });
   }
@@ -1992,7 +2125,7 @@ async function createPost({ userId, caption, imageUrl, imageMime, mediaItems = [
 
   await ensureInit();
   if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'posts', id), post).catch(err => {
+    setDoc(doc(firestoreDb, 'posts', id), stripUndefined(post)).catch(err => {
       handleFirestoreError(err, OperationType.WRITE, `posts/${id}`);
     });
   }
@@ -2245,7 +2378,7 @@ async function togglePostLike(postId, userId) {
   cacheStore.updatePost(postId, { likes: nextLikes });
   await ensureInit();
   if (canUseFirestore()) {
-    updateDoc(doc(firestoreDb, 'posts', String(postId)), { likes: nextLikes }).catch(err => {
+    setDoc(doc(firestoreDb, 'posts', String(postId)), { likes: nextLikes }, { merge: true }).catch(err => {
       handleFirestoreError(err, OperationType.UPDATE, `posts/${postId}`);
     });
   }
@@ -2267,7 +2400,7 @@ async function togglePostRepost(postId, userId) {
   cacheStore.updatePost(postId, { reposts: nextReposts });
   await ensureInit();
   if (canUseFirestore()) {
-    updateDoc(doc(firestoreDb, 'posts', String(postId)), { reposts: nextReposts }).catch(err => {
+    setDoc(doc(firestoreDb, 'posts', String(postId)), { reposts: nextReposts }, { merge: true }).catch(err => {
       handleFirestoreError(err, OperationType.UPDATE, `posts/${postId}`);
     });
   }
@@ -2289,7 +2422,7 @@ async function togglePostBookmark(postId, userId) {
   cacheStore.updatePost(postId, { bookmarks: nextBookmarks });
   await ensureInit();
   if (canUseFirestore()) {
-    updateDoc(doc(firestoreDb, 'posts', String(postId)), { bookmarks: nextBookmarks }).catch(err => {
+    setDoc(doc(firestoreDb, 'posts', String(postId)), { bookmarks: nextBookmarks }, { merge: true }).catch(err => {
       handleFirestoreError(err, OperationType.UPDATE, `posts/${postId}`);
     });
   }
@@ -2335,10 +2468,10 @@ async function addPostComment(postId, { userId, content }) {
 
   await ensureInit();
   if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'posts', String(postId), 'comments', commentId), comment).catch(err => {
+    setDoc(doc(firestoreDb, 'posts', String(postId), 'comments', commentId), stripUndefined(comment)).catch(err => {
       handleFirestoreError(err, OperationType.WRITE, `posts/${postId}/comments/${commentId}`);
     });
-    updateDoc(doc(firestoreDb, 'posts', String(postId)), { comment_count: newCommentCount }).catch(err => {
+    setDoc(doc(firestoreDb, 'posts', String(postId)), { comment_count: newCommentCount }, { merge: true }).catch(err => {
       handleFirestoreError(err, OperationType.UPDATE, `posts/${postId}`);
     });
   }
@@ -2476,7 +2609,7 @@ async function createCallSession({ id, conversationId, initiatorId, targetUserId
   cacheStore.addCallSession(call);
   await ensureInit();
   if (canUseFirestore()) {
-    setDoc(doc(firestoreDb, 'call_sessions', callId), call).catch(err => {
+    setDoc(doc(firestoreDb, 'call_sessions', callId), stripUndefined(call)).catch(err => {
       handleFirestoreError(err, OperationType.WRITE, `call_sessions/${callId}`);
     });
   }
@@ -2548,7 +2681,7 @@ async function updateCallSessionState(callId, state, extraUpdates = {}) {
   const updated = cacheStore.updateCallSession(callId, updates);
   await ensureInit();
   if (canUseFirestore()) {
-    updateDoc(doc(firestoreDb, 'call_sessions', String(callId)), updates).catch(err => {
+    setDoc(doc(firestoreDb, 'call_sessions', String(callId)), stripUndefined(updated || updates), { merge: true }).catch(err => {
       handleFirestoreError(err, OperationType.UPDATE, `call_sessions/${callId}`);
     });
   }
@@ -3765,7 +3898,7 @@ async function processDueReminders(io) {
     const triggeredAt = new Date().toISOString();
     cacheStore.setMessageReminder({ ...rem, triggered_at: triggeredAt });
     if (canUseFirestore()) {
-      updateDoc(doc(firestoreDb, 'message_reminders', String(rem.id)), { triggered_at: triggeredAt }).catch(() => {});
+      setDoc(doc(firestoreDb, 'message_reminders', String(rem.id)), { triggered_at: triggeredAt }, { merge: true }).catch(() => {});
     }
 
     const notif = await createNotification({
@@ -4153,6 +4286,7 @@ async function deleteAiWorkspace(id, userId) {
 
 module.exports = {
   ensureInit,
+  isFirestoreActive,
   handleFirestoreError,
   OperationType,
   // Storage
@@ -4200,6 +4334,7 @@ module.exports = {
   // Conversations
   createConversation,
   getConversationById,
+  getConversationByInviteCode,
   getAllChannels,
   getConversationsForUser,
   findDmBetween,

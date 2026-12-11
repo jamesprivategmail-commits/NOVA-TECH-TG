@@ -738,10 +738,12 @@ body.theme-light .header-submenu-item.is-admin {
 }
 
 .chat-wallpaper.has-wallpaper::after {
-  background: rgba(0, 0, 0, 0.36);
+  content: none;
+  display: none;
 }
 body.theme-light .chat-wallpaper.has-wallpaper::after {
-  background: rgba(255, 255, 255, 0.25);
+  content: none;
+  display: none;
 }
 
 .chat-header {

@@ -646,6 +646,7 @@ function onConversationUpdated(payload) {
   }
   if (state.activeConv && String(state.activeConv.id) === String(updated.id)) {
     Object.assign(state.activeConv, updated);
+    applyActiveWallpaper(state.activeConv);
     renderHeader();
     renderMessages(false);
   }

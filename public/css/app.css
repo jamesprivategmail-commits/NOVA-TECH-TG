@@ -2264,11 +2264,8 @@ body.keyboard-open .sheet {
   transition: background 0.25s ease, opacity 0.25s ease;
 }
 .chat-wallpaper.has-wallpaper::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.38);
-  pointer-events: none;
+  content: none;
+  display: none;
 }
 .chat-header,
 .chat-searchbar,
@@ -2311,12 +2308,8 @@ body.keyboard-open .sheet {
   background-position: center;
 }
 .wallpaper-preview-box::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.32);
-  pointer-events: none;
-  z-index: 0;
+  content: none;
+  display: none;
 }
 .wallpaper-preview-bubble {
   position: relative;

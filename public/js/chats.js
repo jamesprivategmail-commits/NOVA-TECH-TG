@@ -172,17 +172,20 @@ export function initChats() {
   els.newGroupBtn?.addEventListener('click', openNewGroupSheet);
   els.archiveBackBtn?.addEventListener('click', exitArchiveMode);
 
-  const adminBtn = $('#admin-btn');
+  const adminBtn = $('#admin-btn') || $('#drawer-admin');
   if (adminBtn) {
     const isAdmin = Boolean(state.me?.isAdmin);
     adminBtn.hidden = !isAdmin;
     adminBtn.classList.toggle('hidden', !isAdmin);
-    adminBtn.addEventListener('click', () => emit('admin:open-panel'));
+    if (adminBtn.id === 'admin-btn') {
+      adminBtn.addEventListener('click', () => emit('admin:open-panel'));
+    }
   }
   els.newBtn?.addEventListener('click', openNewChatSheet);
   $('#chats-new-fab')?.addEventListener('click', openNewChatSheet);
   els.updatesBtn?.addEventListener('click', () => emit('tab:show', 'posts'));
   on('chats:manage-folders', openFolderManagerSheet);
+  on('chats:new-group', openNewGroupSheet);
   on('chats:open-archived', () => {
     emit('tab:show', 'chats');
     state.filter = 'archived';
@@ -291,7 +294,7 @@ export function renderMeHeader() {
   if (node) node.outerHTML = avatar(me, { size: 'sm', id: 'me-avatar' });
   const sub = $('#me-id-sub');
   if (sub) sub.textContent = me.novaId || '';
-  const adminBtn = $('#admin-btn');
+  const adminBtn = $('#admin-btn') || $('#drawer-admin');
   if (adminBtn) {
     adminBtn.hidden = !me.isAdmin;
     adminBtn.classList.toggle('hidden', !me.isAdmin);
@@ -397,7 +400,7 @@ export function exitArchiveMode() {
   if (title) title.textContent = 'DARK CHAT';
   const backBtn = document.getElementById('archive-back-btn');
   if (backBtn) backBtn.classList.add('hidden');
-  const adminBtn = document.getElementById('admin-btn');
+  const adminBtn = document.getElementById('admin-btn') || document.getElementById('drawer-admin');
   if (adminBtn) {
     const isAdmin = Boolean(state.me?.isAdmin);
     adminBtn.hidden = !isAdmin;
@@ -416,7 +419,7 @@ export function syncArchiveUi() {
   if (title) title.textContent = isArchived ? 'Archived Chats' : 'DARK CHAT';
   const backBtn = document.getElementById('archive-back-btn');
   if (backBtn) backBtn.classList.toggle('hidden', !isArchived);
-  const adminBtn = document.getElementById('admin-btn');
+  const adminBtn = document.getElementById('admin-btn') || document.getElementById('drawer-admin');
   if (adminBtn) {
     const isAdmin = Boolean(state.me?.isAdmin);
     adminBtn.hidden = !isAdmin;

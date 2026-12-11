@@ -6,7 +6,7 @@ import { connectSocket, disconnectSocket, sendMessage } from './socket.js';
 
 import { initAuth, showAuth, hideAuth, logout } from './auth.js';
 import { initChats, refreshConversations, showChatsLoading, showChatsError, renderMeHeader, exitArchiveMode, renderChats, loadFolders, renderFolderTabs } from './chats.js';
-import { initChat, openConversation, closeConversation, scrollToMessageDeep } from './chat.js';
+import { initChat, openConversation, closeConversation, scrollToMessageDeep, isContactInfoOpen, closeContactInfo } from './chat.js';
 import { initStatus, loadStatuses } from './status.js';
 import { initDiscover, loadDiscover, openSavedMessages, renderMeHub } from './discover.js';
 import { initPosts, loadPosts, isPostDetailOpen, closePostDetail } from './posts.js';
@@ -94,6 +94,7 @@ function wireInstallPrompt() {
 
 export function showTab(name) {
   if (!SCREENS[name]) return;
+  if (isContactInfoOpen()) closeContactInfo();
   if (name !== 'chats' && isAiChatOpen()) {
     closeAiChat({ notify: false });
   }
@@ -366,15 +367,14 @@ function wireChrome() {
     else if (tab === 'message-requests') openMessageRequestsScreen('incoming');
     else showTab(tab);
   }));
+  drawer?.querySelectorAll('#new-chat-btn, #new-group-btn, #chats-global-search-btn, #notifications-btn').forEach((button) => {
+    button.addEventListener('click', closeDrawer);
+  });
   document.getElementById('drawer-ai')?.addEventListener('click', () => { closeDrawer(); openAiAssistant(); });
   document.getElementById('header-status-btn')?.addEventListener('click', () => showTab('status'));
   document.getElementById('header-status-quick-btn')?.addEventListener('click', () => showTab('status'));
   document.getElementById('header-updates-btn')?.addEventListener('click', () => showTab('posts'));
   document.getElementById('header-updates-quick-btn')?.addEventListener('click', () => showTab('posts'));
-  document.getElementById('chats-more-ai-btn')?.addEventListener('click', () => {
-    document.getElementById('chats-more-menu')?.classList.add('hidden');
-    openAiAssistant();
-  });
   document.getElementById('status-back-btn')?.addEventListener('click', () => showTab('chats'));
   document.getElementById('posts-back-btn')?.addEventListener('click', () => showTab('chats'));
   document.getElementById('archive-back-btn')?.addEventListener('click', () => exitArchiveMode());
@@ -415,6 +415,10 @@ function wireChrome() {
     });
   });
   window.addEventListener('popstate', (event) => {
+    if (isContactInfoOpen()) {
+      closeContactInfo();
+      return;
+    }
     if (event.state?.app && isPostDetailOpen()) {
       closePostDetail();
       return;

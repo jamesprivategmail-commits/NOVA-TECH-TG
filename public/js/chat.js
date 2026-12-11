@@ -250,6 +250,11 @@ export function initChat() {
     chatAvatar: $('#chat-avatar'),
     back: $('#chat-back'),
     userBtn: $('#chat-user-btn'),
+    contactInfoScreen: $('#screen-contact-info'),
+    contactInfoBack: $('#contact-info-back'),
+    contactInfoTitle: $('#contact-info-title'),
+    contactInfoHeaderActions: $('#contact-info-header-actions'),
+    contactInfoBody: $('#contact-info-body'),
     callBtn: $('#chat-call-btn'),
     videoBtn: $('#chat-video-btn'),
     searchBtn: $('#chat-search-btn'),
@@ -311,6 +316,7 @@ export function initChat() {
 
   els.back?.addEventListener('click', closeConversation);
   els.userBtn?.addEventListener('click', openConversationInfo);
+  els.contactInfoBack?.addEventListener('click', () => handleContactInfoBack());
   els.callBtn?.addEventListener('click', () => startCall('voice'));
   els.videoBtn?.addEventListener('click', () => startCall('video'));
   els.groupCallBannerJoin?.addEventListener('click', () => {
@@ -657,6 +663,7 @@ export async function openConversation(conv, { skipScrollToEnd = false } = {}) {
 
   state.activeConv = conv;
   state.viewOnceComposer = false;
+  closeContactInfo();
   closeChatMenu();
   syncViewOnceUI();
   applyActiveWallpaper(conv);
@@ -787,6 +794,7 @@ export function closeConversation() {
   messagePollTimer = null;
   state.activeConv = null;
   state.viewOnceComposer = false;
+  closeContactInfo();
   closeChatMenu();
   syncViewOnceUI();
   hideActiveCallBanner();
@@ -1147,7 +1155,7 @@ function messageHtml(msg, index, list) {
   const prev = list[index - 1];
   const grouped = prev && !prev.call_log && prev.sender_id === msg.sender_id && dayLabel(prev.created_at) === dayLabel(msg.created_at);
   const deleted = msg.deleted_for_everyone;
-  const sender = !own && !grouped ? `<span class="sender" style="color:${escapeHtml(msg.avatar_color || '#3da9ff')}">${escapeHtml(msg.display_name || 'User')} ${verifyBadge(msg.is_verified)}</span>` : '';
+  const sender = !own && !grouped ? `<span class="sender" data-open-sender="${escapeHtml(msg.sender_id || '')}" role="button" tabindex="0" style="color:${escapeHtml(msg.avatar_color || '#3da9ff')}">${escapeHtml(msg.display_name || 'User')} ${verifyBadge(msg.is_verified)}</span>` : '';
   const forwardedTag = !deleted && (msg.forwarded_from_id || msg.forwarded_from_meta)
     ? `<div class="msg-forwarded">${icon('forward')}<span>Forwarded</span></div>`
     : '';
@@ -2024,6 +2032,17 @@ function onMessagesClick(event) {
     const id = menuBtn.getAttribute('data-msg-menu');
     const msg = (state.messages[state.activeConv?.id] || []).find((m) => String(m.id) === String(id));
     if (msg) openMessageActions(msg);
+    return;
+  }
+
+  // Group sender profile tap
+  const senderBtn = event.target.closest('[data-open-sender]');
+  if (senderBtn) {
+    event.stopPropagation();
+    const senderId = senderBtn.getAttribute('data-open-sender');
+    if (senderId && String(senderId) !== String(state.me?.id)) {
+      openMemberProfileInContactInfo(senderId);
+    }
     return;
   }
 
@@ -3081,7 +3100,7 @@ async function handleChatAction(act, conv, role) {
     if (act === 'search') return toggleSearch(true);
     if (act === 'pinned-list') return openPinnedMessagesSheet(conv);
     if (act === 'remind') return openReminderSheet(conv);
-    if (act === 'view-profile' && conv.other_user) return emit('profile:open-user', conv.other_user.id);
+    if (act === 'view-profile' && conv.other_user) return openConversationInfo();
     if (act === 'report-user' && conv.other_user) return openReportUserSheet(conv.other_user);
     if (act === 'block-user' && conv.other_user) {
       const u = conv.other_user;
@@ -3245,210 +3264,738 @@ async function addMemberFlow(conv) {
   });
 }
 
-// ---------------- conversation info ----------------
+// ---------------- full-screen contact / conversation info ----------------
+let contactInfoStack = [];
+
+export function isContactInfoOpen() {
+  return Boolean(els.contactInfoScreen && !els.contactInfoScreen.hidden && els.contactInfoScreen.classList.contains('active'));
+}
+
+export function closeContactInfo() {
+  contactInfoStack = [];
+  if (!els.contactInfoScreen) return;
+  els.contactInfoScreen.classList.remove('active');
+  els.contactInfoScreen.classList.add('hidden');
+  els.contactInfoScreen.hidden = true;
+  if (els.contactInfoBody) els.contactInfoBody.innerHTML = '';
+  if (els.contactInfoHeaderActions) els.contactInfoHeaderActions.innerHTML = '';
+}
+
+function showContactInfoScreen(title = 'Contact Info') {
+  if (!els.contactInfoScreen) return;
+  const wasClosed = !isContactInfoOpen();
+  if (els.contactInfoTitle) els.contactInfoTitle.textContent = title;
+  if (els.contactInfoHeaderActions) els.contactInfoHeaderActions.innerHTML = '';
+  els.contactInfoScreen.hidden = false;
+  els.contactInfoScreen.classList.remove('hidden');
+  els.contactInfoScreen.classList.add('active');
+  if (els.contactInfoBody) els.contactInfoBody.scrollTop = 0;
+  if (wasClosed) {
+    try { history.pushState({ app: true, tab: 'chats', chat: true, contactInfo: true }, '', '#chats/info'); } catch {}
+  }
+}
+
+function handleContactInfoBack() {
+  if (contactInfoStack.length > 1) {
+    contactInfoStack.pop();
+    const prev = contactInfoStack[contactInfoStack.length - 1];
+    if (prev?.type === 'conv') renderFullContactInfo(prev.conv);
+    else if (prev?.type === 'member') renderMemberContactInfo(prev.userId);
+    else closeContactInfo();
+    return;
+  }
+  closeContactInfo();
+}
+
+function quickActionCirclesHtml(items) {
+  return `<div class="ci-quick-actions">${items.map((it) => `
+    <button type="button" class="ci-qa-btn" id="${escapeHtml(it.id)}"${it.disabled ? ' disabled' : ''}>
+      <span class="ci-qa-circle">${icon(it.ico)}</span>
+      <span class="ci-qa-label">${escapeHtml(it.label)}</span>
+    </button>`).join('')}</div>`;
+}
+
+function infoRowHtml(id, ico, label, { value = '', chevron = false, danger = false, badge = '' } = {}) {
+  return `<button type="button" class="ci-row${danger ? ' is-danger' : ''}" id="${escapeHtml(id)}">
+    ${ico ? `<span class="ci-row-icon">${icon(ico)}</span>` : ''}
+    <span class="ci-row-label">${escapeHtml(label)}</span>
+    ${value ? `<span class="ci-row-value">${escapeHtml(value)}</span>` : ''}
+    ${badge ? `<span class="ci-row-badge">${escapeHtml(badge)}</span>` : ''}
+    ${chevron ? `<span class="ci-row-chevron">${icon('chevron-right')}</span>` : ''}
+  </button>`;
+}
+
 async function openConversationInfo() {
   const conv = state.activeConv;
   if (!conv) return;
-  if (conv.type === 'dm') {
-    const u = conv.other_user || {};
-    const hideOnline = Boolean(u.hide_online);
-    const hideLastSeen = Boolean(u.hide_last_seen);
-    const presenceLabel = (!hideOnline && state.presence[u.id])
-      ? 'online'
-      : (hideLastSeen ? 'last seen recently' : lastSeenLabel(u.last_seen, false));
-    openSheet({
-      title: 'Contact',
-      body: `<div class="sheet-pad center stack">
-        ${avatar({ displayName: u.display_name, avatarUrl: u.avatar_url, avatarColor: u.avatar_color }, { size: 'lg' })}
-        <div style="font-size:19px;font-weight:700">${escapeHtml(u.display_name || 'User')} ${verifyBadge(u.is_verified)}</div>
-        <div class="muted">${escapeHtml(u.nova_id || '')}</div>
-        <div class="muted">${escapeHtml(presenceLabel)}</div>
-      </div>`,
-      footer: `<div class="sheet-pad stack">
-        <button class="btn btn-primary btn-block" id="info-call">${icon('phone')} Voice call</button>
-        <button class="btn btn-ghost btn-block" id="info-video">${icon('video')} Video call</button>
-        <button class="btn btn-ghost btn-block" id="info-view-profile">${icon('user')} View profile & friendship</button>
-        <button class="btn btn-ghost btn-block" id="info-remind">${icon('clock')} Remind me later</button>
-        <button class="btn btn-ghost btn-block" id="info-wallpaper">${icon('image')} Chat wallpaper</button>
-        <button class="btn btn-danger-ghost btn-block" id="info-report">${icon('flag')} Report user</button>
-        <button class="btn btn-danger btn-block" id="info-block">${icon('lock')} Block user</button>
-      </div>`,
-      onMount(sheet) {
-        sheet.querySelector('#info-call').addEventListener('click', () => { closeSheet(); startCall('voice'); });
-        sheet.querySelector('#info-video').addEventListener('click', () => { closeSheet(); startCall('video'); });
-        sheet.querySelector('#info-view-profile')?.addEventListener('click', () => { closeSheet(); emit('profile:open-user', u.id); });
-        sheet.querySelector('#info-remind')?.addEventListener('click', () => { closeSheet(); openReminderSheet(conv); });
-        sheet.querySelector('#info-wallpaper')?.addEventListener('click', () => { closeSheet(); openWallpaperPicker({ conv }); });
-        sheet.querySelector('#info-report')?.addEventListener('click', () => { closeSheet(); openReportUserSheet(u); });
-        sheet.querySelector('#info-block').addEventListener('click', async () => {
-          closeSheet();
-          const ok = await confirmSheet({ title: 'Block user', message: `Block ${u.display_name || 'this user'}?`, confirmText: 'Block', danger: true });
-          if (!ok) return;
-          try {
-            await api.block({ userId: u.id });
-            conv.blocked_by_me = true;
-            state.settings.blockedUserIds = Array.from(new Set([...(state.settings.blockedUserIds || []), u.id]));
-            updateBlockedChatState(conv);
-            emit('friends:refresh');
-            emit('status:refresh');
-            toast('User blocked', 'success');
-          } catch (err) { toast(err.message || 'Could not block'); }
-        });
-      }
-    });
+  closeChatMenu();
+  contactInfoStack = [{ type: 'conv', conv }];
+  await renderFullContactInfo(conv);
+}
+
+async function openMemberProfileInContactInfo(userId) {
+  if (!userId) return;
+  if (String(userId) === String(state.me?.id)) {
+    closeContactInfo();
+    emit('tab:show', 'profile');
     return;
   }
+  if (!contactInfoStack.length && state.activeConv) {
+    contactInfoStack = [{ type: 'conv', conv: state.activeConv }];
+  }
+  contactInfoStack.push({ type: 'member', userId });
+  await renderMemberContactInfo(userId);
+}
+
+async function renderSharedMediaSubview(conv, initialFilter = 'media') {
+  if (!conv || !els.contactInfoBody) return;
+  contactInfoStack.push({ type: 'media', conv });
+  showContactInfoScreen('Shared Media');
+  let activeFilter = initialFilter || 'media';
+  const filters = [
+    { id: 'media', label: 'Photos & Videos' },
+    { id: 'files', label: 'Files' },
+    { id: 'voice', label: 'Voice' },
+    { id: 'links', label: 'Links' },
+    { id: 'code', label: 'Code' }
+  ];
+
+  const renderGrid = async () => {
+    if (!els.contactInfoBody) return;
+    els.contactInfoBody.innerHTML = `<div class="ci-wrap">
+      <div class="chips ci-media-chips" id="ci-media-filters">
+        ${filters.map((f) => `<button type="button" class="chip${f.id === activeFilter ? ' active' : ''}" data-ci-media="${escapeHtml(f.id)}">${escapeHtml(f.label)}</button>`).join('')}
+      </div>
+      <div id="ci-media-results" class="ci-media-results">
+        <div class="ci-card"><div class="ci-loading-row">Loading shared items...</div></div>
+      </div>
+    </div>`;
+
+    els.contactInfoBody.querySelectorAll('[data-ci-media]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activeFilter = btn.dataset.ciMedia || 'media';
+        renderGrid();
+      });
+    });
+
+    const host = els.contactInfoBody.querySelector('#ci-media-results');
+    try {
+      const res = await api.searchMessages(conv.id, '', activeFilter);
+      const msgs = res.messages || [];
+      if (!host) return;
+      if (!msgs.length) {
+        host.innerHTML = emptyState({ iconName: 'image', title: 'Nothing shared yet', subtitle: 'Photos, videos, files, links, and code snippets shared in this chat appear here.' });
+        return;
+      }
+      if (activeFilter === 'media') {
+        host.innerHTML = `<div class="ci-media-grid">${msgs.map((m) => {
+          const url = mediaSrc(messageMediaUrl(m));
+          const isVideo = m.media_type === 'video' || String(m.media_mime || '').startsWith('video/');
+          if (isVideo && url) {
+            return `<button type="button" class="ci-media-tile" data-ci-jump="${escapeHtml(m.id)}">
+              <video src="${escapeHtml(url)}" muted preload="metadata"></video>
+              <span class="ci-media-tag">${icon('play')}</span>
+            </button>`;
+          }
+          if (url) {
+            return `<button type="button" class="ci-media-tile" data-ci-open="${escapeHtml(url)}">
+              <img src="${escapeHtml(url)}" alt="">
+            </button>`;
+          }
+          return `<button type="button" class="ci-media-tile is-placeholder" data-ci-jump="${escapeHtml(m.id)}">${icon('image')}</button>`;
+        }).join('')}</div>`;
+      } else {
+        host.innerHTML = `<div class="ci-card">${msgs.map((m) => {
+          const title = m.file_name || m.media_name || m.code_snippet?.filename || m.content || `[${m.media_type || 'Message'}]`;
+          const sub = `${m.display_name || 'User'} · ${formatTime(m.created_at)}`;
+          return `<button type="button" class="ci-row" data-ci-jump="${escapeHtml(m.id)}">
+            <span class="ci-row-icon">${icon(activeFilter === 'voice' ? 'mic' : activeFilter === 'links' ? 'link' : activeFilter === 'code' ? 'code' : 'file')}</span>
+            <span class="ci-row-copy"><b class="truncate">${escapeHtml(title)}</b><small>${escapeHtml(sub)}</small></span>
+            <span class="ci-row-chevron">${icon('chevron-right')}</span>
+          </button>`;
+        }).join('')}</div>`;
+      }
+
+      host.querySelectorAll('[data-ci-open]').forEach((tile) => {
+        tile.addEventListener('click', () => openLightbox(tile.dataset.ciOpen));
+      });
+      host.querySelectorAll('[data-ci-jump]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.ciJump;
+          closeContactInfo();
+          scrollToMessageDeep(id);
+        });
+      });
+    } catch (err) {
+      if (host) host.innerHTML = errorState({ title: 'Could not load shared media', subtitle: err.message || '' });
+    }
+  };
+
+  await renderGrid();
+}
+
+async function renderMemberContactInfo(userId) {
+  if (!els.contactInfoBody) return;
+  showContactInfoScreen('Contact Info');
+  els.contactInfoBody.innerHTML = `<div class="ci-wrap"><div class="ci-hero"><div class="skeleton" style="width:92px;height:92px;border-radius:50%"></div><div class="skeleton" style="width:170px;height:22px;margin-top:10px"></div></div></div>`;
+
+  let user = null;
   try {
-    const res = await api.members(conv.id);
-    const members = res.members || [];
+    const res = await api.userProfile(userId);
+    user = res.user;
+  } catch (err) {
+    els.contactInfoBody.innerHTML = `<div class="ci-wrap">${errorState({ title: 'Could not load profile', subtitle: err.message || '' })}</div>`;
+    return;
+  }
+  if (!user) return;
+
+  const isFollowing = Boolean(user.isFollowing);
+  const acctType = user.accountType || 'personal';
+  const typeChip = acctType === 'business' ? '<span class="ci-type-badge">Business</span>'
+    : acctType === 'creator' ? '<span class="ci-type-badge">Creator</span>' : '';
+
+  let friendBtnHtml = '';
+  if (!user.isBlocked) {
+    if (user.friendshipStatus === 'friends') {
+      friendBtnHtml = `<button type="button" class="btn btn-ghost grow" id="ci-unfriend-btn">${icon('user-minus')} Friends · Remove</button>`;
+    } else if (user.friendshipStatus === 'incoming_pending') {
+      friendBtnHtml = `<button type="button" class="btn btn-primary grow" id="ci-accept-fr-btn">${icon('check')} Accept Friend</button>
+        <button type="button" class="btn btn-ghost" id="ci-decline-fr-btn">Decline</button>`;
+    } else if (user.friendshipStatus === 'outgoing_pending') {
+      friendBtnHtml = `<button type="button" class="btn btn-ghost grow" id="ci-cancel-fr-btn">Cancel Request</button>`;
+    } else {
+      friendBtnHtml = `<button type="button" class="btn btn-primary grow" id="ci-add-fr-btn">${icon('user-plus')} Add Friend</button>`;
+    }
+  }
+
+  let msgBtnHtml = '';
+  if (user.isBlocked) {
+    msgBtnHtml = `<button type="button" class="btn btn-ghost grow" disabled>${icon('ban')} Blocked</button>`;
+  } else if (user.canMessageDirectly) {
+    msgBtnHtml = `<button type="button" class="btn btn-primary grow" id="ci-msg-btn">${icon('message')} Message</button>`;
+  } else if (user.requiresMessageRequest) {
+    msgBtnHtml = `<button type="button" class="btn btn-primary grow" id="ci-msg-btn">${icon('send')} Message Request</button>`;
+  } else {
+    msgBtnHtml = `<button type="button" class="btn btn-ghost grow" disabled>${icon('lock')} Restricted</button>`;
+  }
+
+  els.contactInfoBody.innerHTML = `<div class="ci-wrap">
+    <div class="ci-hero">
+      <div class="ci-avatar-lg">${avatar({ displayName: user.displayName, avatarUrl: user.avatarUrl, avatarColor: user.avatarColor }, { size: 'xl' })}</div>
+      <div class="ci-name">${escapeHtml(user.displayName || 'DARK CHAT User')} ${verifyBadge(user.isVerified)} ${typeChip}</div>
+      <div class="ci-sub${state.presence[user.id] ? ' online' : ''}">${state.presence[user.id] ? 'online' : 'DARK CHAT member'}</div>
+      ${user.bio ? `<div class="ci-bio">${escapeHtml(user.bio)}</div>` : ''}
+    </div>
+
+    <div class="ci-card">
+      <div class="ci-id-row">
+        <div class="ci-id-copy">
+          <span class="ci-id-label">DARK CHAT ID</span>
+          <span class="ci-id-val">${escapeHtml(user.novaId || '')}</span>
+        </div>
+        <button type="button" class="ci-pill-btn" id="ci-copy-id">Copy</button>
+      </div>
+      ${user.canSeeFriendsCount && typeof user.friendsCount === 'number'
+        ? `<div class="ci-row static"><span class="ci-row-icon">${icon('users')}</span><span class="ci-row-label">${user.friendsCount} ${user.friendsCount === 1 ? 'Friend' : 'Friends'}</span></div>`
+        : ''}
+    </div>
+
+    <div class="ci-social-actions">
+      ${friendBtnHtml}
+      ${msgBtnHtml}
+    </div>
+
+    <div class="ci-card">
+      ${infoRowHtml('ci-follow-btn', isFollowing ? 'check' : 'user-plus', isFollowing ? 'Following Updates' : 'Follow Updates', { chevron: true })}
+      ${infoRowHtml('ci-report-btn', 'flag', `Report ${user.displayName || 'User'}`, { danger: true })}
+      ${user.isBlockedByMe
+        ? infoRowHtml('ci-unblock-btn', 'unlock', `Unblock ${user.displayName || 'User'}`)
+        : infoRowHtml('ci-block-btn', 'ban', `Block ${user.displayName || 'User'}`, { danger: true })}
+    </div>
+  </div>`;
+
+  const body = els.contactInfoBody;
+  body.querySelector('#ci-copy-id')?.addEventListener('click', () => {
+    if (!user.novaId) return;
+    navigator.clipboard?.writeText(user.novaId).then(() => toast('Copied DARK CHAT ID', 'success')).catch(() => toast(user.novaId));
+  });
+  body.querySelector('#ci-add-fr-btn')?.addEventListener('click', async (e) => {
+    setBusy(e.currentTarget, true, 'Sending...');
+    try { await api.sendFriendRequest({ targetUserId: user.id }); toast('Friend request sent!', 'success'); emit('friends:refresh'); await renderMemberContactInfo(user.id); }
+    catch (err) { toast(err.message || 'Could not send request'); setBusy(e.currentTarget, false); }
+  });
+  body.querySelector('#ci-cancel-fr-btn')?.addEventListener('click', async (e) => {
+    setBusy(e.currentTarget, true, '...');
+    try { await api.cancelFriendRequest(user.outgoingRequestId); toast('Request cancelled'); emit('friends:refresh'); await renderMemberContactInfo(user.id); }
+    catch (err) { toast(err.message || 'Could not cancel'); setBusy(e.currentTarget, false); }
+  });
+  body.querySelector('#ci-accept-fr-btn')?.addEventListener('click', async (e) => {
+    setBusy(e.currentTarget, true, '...');
+    try {
+      const res = await api.acceptFriendRequest(user.incomingRequestId);
+      if (state.me && typeof res.friendsCount === 'number') { state.me.friendsCount = res.friendsCount; emit('me:updated', state.me); }
+      toast('Friend request accepted!', 'success'); emit('friends:refresh'); emit('status:refresh'); await renderMemberContactInfo(user.id);
+    } catch (err) { toast(err.message || 'Could not accept'); setBusy(e.currentTarget, false); }
+  });
+  body.querySelector('#ci-decline-fr-btn')?.addEventListener('click', async (e) => {
+    setBusy(e.currentTarget, true, '...');
+    try { await api.declineFriendRequest(user.incomingRequestId); toast('Declined'); emit('friends:refresh'); await renderMemberContactInfo(user.id); }
+    catch (err) { toast(err.message || 'Could not decline'); setBusy(e.currentTarget, false); }
+  });
+  body.querySelector('#ci-unfriend-btn')?.addEventListener('click', async () => {
+    const ok = await confirmSheet({ title: 'Remove friend', message: `Remove ${user.displayName || 'this user'} from your friends?`, confirmText: 'Remove Friend', danger: true });
+    if (!ok) return;
+    try {
+      const res = await api.removeFriend(user.id);
+      if (state.me && typeof res.userFriendsCount === 'number') { state.me.friendsCount = res.userFriendsCount; emit('me:updated', state.me); }
+      toast('Friend removed'); emit('friends:refresh'); emit('status:refresh'); await renderMemberContactInfo(user.id);
+    } catch (err) { toast(err.message || 'Could not remove friend'); }
+  });
+  body.querySelector('#ci-follow-btn')?.addEventListener('click', async () => {
+    try {
+      const res = await api.followUser(user.id);
+      toast(res.following ? `Following ${user.displayName || 'user'}` : `Unfollowed ${user.displayName || 'user'}`);
+      emit('following:changed', { userId: user.id, isFollowing: res.following });
+      await renderMemberContactInfo(user.id);
+    } catch (err) { toast(err.message || 'Could not update follow'); }
+  });
+  body.querySelector('#ci-msg-btn')?.addEventListener('click', async (e) => {
+    if (user.requiresMessageRequest && !user.canMessageDirectly) {
+      closeContactInfo();
+      emit('message-request:compose', { targetUser: user });
+      return;
+    }
+    setBusy(e.currentTarget, true, 'Opening...');
+    try {
+      const dmRes = await api.createDm(user.novaId);
+      const convRes = await api.conversations();
+      state.conversations = convRes.conversations || [];
+      emit('conversations:changed');
+      closeContactInfo();
+      const targetConv = state.conversations.find((c) => c.id === dmRes.conversationId);
+      if (targetConv) emit('chat:open', targetConv);
+    } catch (err) {
+      if (err instanceof ApiError && err.data?.requiresMessageRequest) {
+        closeContactInfo();
+        emit('message-request:compose', { targetUser: err.data.targetUser || user });
+      } else {
+        toast(err.message || 'Could not open chat');
+        setBusy(e.currentTarget, false);
+      }
+    }
+  });
+  body.querySelector('#ci-report-btn')?.addEventListener('click', () => openReportUserSheet(user));
+  body.querySelector('#ci-block-btn')?.addEventListener('click', async () => {
+    const ok = await confirmSheet({ title: 'Block user', message: `Block ${user.displayName || 'this user'}?`, confirmText: 'Block', danger: true });
+    if (!ok) return;
+    try {
+      await api.block({ userId: user.id });
+      state.settings.blockedUserIds = Array.from(new Set([...(state.settings.blockedUserIds || []), user.id]));
+      emit('friends:refresh'); emit('status:refresh'); toast('User blocked', 'success'); await renderMemberContactInfo(user.id);
+    } catch (err) { toast(err.message || 'Could not block user'); }
+  });
+  body.querySelector('#ci-unblock-btn')?.addEventListener('click', async () => {
+    try {
+      await api.unblock(user.id);
+      state.settings.blockedUserIds = (state.settings.blockedUserIds || []).filter((id) => String(id) !== String(user.id));
+      emit('friends:refresh'); toast('User unblocked', 'success'); await renderMemberContactInfo(user.id);
+    } catch (err) { toast(err.message || 'Could not unblock user'); }
+  });
+}
+
+async function renderFullContactInfo(conv) {
+  if (!conv || !els.contactInfoBody) return;
+  const role = conv.role || conv.members?.[state.me?.id]?.role || (String(conv.owner_id) === String(state.me?.id) ? 'owner' : 'member');
+  const canManage = ['owner', 'admin'].includes(role) || Boolean(state.me?.isAdmin);
+
+  if (conv.type === 'dm' || conv.type === 'notes') {
+    const isNotes = conv.type === 'notes' || String(conv.other_user?.id) === String(state.me?.id);
+    const u = conv.other_user || {};
+    const displayName = isNotes ? 'Saved Messages' : (u.display_name || conversationTitle(conv) || 'DARK CHAT User');
+    const hideOnline = Boolean(u.hide_online);
+    const hideLastSeen = Boolean(u.hide_last_seen);
+    const isOnline = !isNotes && !hideOnline && Boolean(state.presence[u.id]);
+    const presenceLabel = isNotes
+      ? 'Private cloud storage for your notes'
+      : (isOnline ? 'online' : (hideLastSeen ? 'last seen recently' : lastSeenLabel(u.last_seen, false)));
+
+    showContactInfoScreen(isNotes ? 'Saved Messages' : 'Contact Info');
+
+    let fullUser = null;
+    let mediaCount = 0;
+
+    const drawDm = () => {
+      if (!els.contactInfoBody) return;
+      const acctType = fullUser?.accountType || 'personal';
+      const typeChip = acctType === 'business' ? '<span class="ci-type-badge">Business</span>'
+        : acctType === 'creator' ? '<span class="ci-type-badge">Creator</span>' : '';
+      const bio = fullUser?.bio || u.bio || '';
+      const novaId = fullUser?.novaId || u.nova_id || state.me?.novaId || '';
+      const blockedByMe = Boolean(conv.blocked_by_me || fullUser?.isBlockedByMe);
+
+      let socialRowHtml = '';
+      if (!isNotes && fullUser && !fullUser.isBlocked) {
+        let friendBtn = '';
+        if (fullUser.friendshipStatus === 'friends') {
+          friendBtn = `<button type="button" class="btn btn-ghost grow" id="ci-unfriend-btn">${icon('user-minus')} Friends · Remove</button>`;
+        } else if (fullUser.friendshipStatus === 'incoming_pending') {
+          friendBtn = `<button type="button" class="btn btn-primary grow" id="ci-accept-fr-btn">${icon('check')} Accept Friend</button>
+            <button type="button" class="btn btn-ghost" id="ci-decline-fr-btn">Decline</button>`;
+        } else if (fullUser.friendshipStatus === 'outgoing_pending') {
+          friendBtn = `<button type="button" class="btn btn-ghost grow" id="ci-cancel-fr-btn">Cancel Request</button>`;
+        } else {
+          friendBtn = `<button type="button" class="btn btn-primary grow" id="ci-add-fr-btn">${icon('user-plus')} Add Friend</button>`;
+        }
+        const followLabel = fullUser.isFollowing ? 'Following Updates' : 'Follow Updates';
+        socialRowHtml = `<div class="ci-social-actions">
+          ${friendBtn}
+          <button type="button" class="btn btn-ghost grow" id="ci-follow-btn">${icon(fullUser.isFollowing ? 'check' : 'user-plus')} ${followLabel}</button>
+        </div>`;
+      }
+
+      const actionsList = isNotes
+        ? [
+            { id: 'ci-qa-msg', ico: 'message-dot', label: 'Messages' },
+            { id: 'ci-qa-search', ico: 'search', label: 'Search' }
+          ]
+        : [
+            { id: 'ci-qa-msg', ico: 'message-dot', label: 'Messages' },
+            { id: 'ci-qa-audio', ico: 'phone', label: 'Audio' },
+            { id: 'ci-qa-video', ico: 'video', label: 'Video' },
+            { id: 'ci-qa-search', ico: 'search', label: 'Search' }
+          ];
+
+      els.contactInfoBody.innerHTML = `<div class="ci-wrap">
+        <div class="ci-hero">
+          <div class="ci-avatar-lg">${avatar({ displayName, avatarUrl: isNotes ? state.me?.avatarUrl : u.avatar_url, avatarColor: isNotes ? state.me?.avatarColor : u.avatar_color }, { size: 'xl' })}</div>
+          <div class="ci-name">${escapeHtml(displayName)} ${verifyBadge(isNotes ? state.me?.isVerified : u.is_verified)} ${typeChip}</div>
+          <div class="ci-sub${isOnline ? ' online' : ''}">${escapeHtml(presenceLabel)}</div>
+          ${bio ? `<div class="ci-bio">${escapeHtml(bio)}</div>` : ''}
+        </div>
+
+        ${quickActionCirclesHtml(actionsList)}
+
+        ${novaId ? `<div class="ci-card">
+          <div class="ci-id-row">
+            <div class="ci-id-copy">
+              <span class="ci-id-label">DARK CHAT ID</span>
+              <span class="ci-id-val">${escapeHtml(novaId)}</span>
+            </div>
+            <button type="button" class="ci-pill-btn" id="ci-copy-id">Copy</button>
+          </div>
+          ${fullUser?.canSeeFriendsCount && typeof fullUser.friendsCount === 'number'
+            ? `<div class="ci-row static"><span class="ci-row-icon">${icon('users')}</span><span class="ci-row-label">${fullUser.friendsCount} ${fullUser.friendsCount === 1 ? 'Friend' : 'Friends'}</span></div>`
+            : ''}
+        </div>` : ''}
+
+        ${socialRowHtml}
+
+        <div class="ci-card">
+          ${!isNotes ? infoRowHtml('ci-create-group', 'users', 'Create Group', { chevron: true }) : ''}
+          ${infoRowHtml('ci-search-chat', 'search', 'Search in this chat', { chevron: true })}
+          ${infoRowHtml('ci-shared-media', 'image', 'Shared Media', { value: String(mediaCount), chevron: true })}
+          ${!isNotes ? infoRowHtml('ci-mute', 'bell', 'Mute notifications', { value: conv.muted ? 'On' : 'Off', chevron: true }) : ''}
+        </div>
+
+        <div class="ci-card">
+          ${infoRowHtml('ci-wallpaper', 'image', 'Wallpaper', { chevron: true })}
+          ${infoRowHtml('ci-remind', 'clock', 'Remind me later', { chevron: true })}
+          ${infoRowHtml('ci-pin', 'pin', conv.pinned ? 'Unpin chat' : 'Pin chat', { value: conv.pinned ? 'Pinned' : '' })}
+          ${!isNotes ? infoRowHtml('ci-archive', 'archive', conv.archived ? 'Unarchive chat' : 'Archive chat') : ''}
+          ${!isNotes ? infoRowHtml('ci-unread', 'message-dot', 'Mark as unread') : ''}
+        </div>
+
+        <div class="ci-card">
+          ${infoRowHtml('ci-clear', 'trash', 'Clear my chat', { danger: true })}
+          ${!isNotes && u.id ? infoRowHtml('ci-report', 'flag', `Report ${displayName}`, { danger: true }) : ''}
+          ${!isNotes && u.id ? (blockedByMe
+            ? infoRowHtml('ci-unblock', 'unlock', `Unblock ${displayName}`)
+            : infoRowHtml('ci-block', 'ban', `Block ${displayName}`, { danger: true })) : ''}
+        </div>
+      </div>`;
+
+      const body = els.contactInfoBody;
+      body.querySelector('#ci-qa-msg')?.addEventListener('click', closeContactInfo);
+      body.querySelector('#ci-qa-audio')?.addEventListener('click', () => { closeContactInfo(); startCall('voice'); });
+      body.querySelector('#ci-qa-video')?.addEventListener('click', () => { closeContactInfo(); startCall('video'); });
+      body.querySelector('#ci-qa-search')?.addEventListener('click', () => { closeContactInfo(); toggleSearch(true); });
+      body.querySelector('#ci-copy-id')?.addEventListener('click', () => {
+        navigator.clipboard?.writeText(novaId).then(() => toast('Copied DARK CHAT ID', 'success')).catch(() => toast(novaId));
+      });
+      body.querySelector('#ci-create-group')?.addEventListener('click', () => { closeContactInfo(); emit('chats:new-group'); });
+      body.querySelector('#ci-search-chat')?.addEventListener('click', () => { closeContactInfo(); toggleSearch(true); });
+      body.querySelector('#ci-shared-media')?.addEventListener('click', () => renderSharedMediaSubview(conv, 'media'));
+      body.querySelector('#ci-mute')?.addEventListener('click', async () => {
+        await handleChatAction('mute', conv, role);
+        drawDm();
+      });
+      body.querySelector('#ci-wallpaper')?.addEventListener('click', () => openWallpaperPicker({ conv }));
+      body.querySelector('#ci-remind')?.addEventListener('click', () => openReminderSheet(conv));
+      body.querySelector('#ci-pin')?.addEventListener('click', async () => {
+        await handleChatAction('pin', conv, role);
+        drawDm();
+      });
+      body.querySelector('#ci-archive')?.addEventListener('click', async () => {
+        await handleChatAction('archive', conv, role);
+        if (!conv.archived) drawDm();
+      });
+      body.querySelector('#ci-unread')?.addEventListener('click', () => handleChatAction('mark-unread', conv, role));
+      body.querySelector('#ci-clear')?.addEventListener('click', () => handleChatAction('clear', conv, role));
+      body.querySelector('#ci-report')?.addEventListener('click', () => openReportUserSheet(u));
+      body.querySelector('#ci-block')?.addEventListener('click', async () => {
+        await handleChatAction('block-user', conv, role);
+        if (fullUser) fullUser.isBlockedByMe = Boolean(conv.blocked_by_me);
+        drawDm();
+      });
+      body.querySelector('#ci-unblock')?.addEventListener('click', async () => {
+        await handleChatAction('unblock-user', conv, role);
+        if (fullUser) fullUser.isBlockedByMe = Boolean(conv.blocked_by_me);
+        drawDm();
+      });
+      body.querySelector('#ci-add-fr-btn')?.addEventListener('click', async (e) => {
+        setBusy(e.currentTarget, true, 'Sending...');
+        try { await api.sendFriendRequest({ targetUserId: u.id }); toast('Friend request sent!', 'success'); emit('friends:refresh'); await refreshDmExtras(); }
+        catch (err) { toast(err.message || 'Could not send request'); setBusy(e.currentTarget, false); }
+      });
+      body.querySelector('#ci-cancel-fr-btn')?.addEventListener('click', async (e) => {
+        setBusy(e.currentTarget, true, '...');
+        try { await api.cancelFriendRequest(fullUser.outgoingRequestId); toast('Friend request cancelled'); emit('friends:refresh'); await refreshDmExtras(); }
+        catch (err) { toast(err.message || 'Could not cancel request'); setBusy(e.currentTarget, false); }
+      });
+      body.querySelector('#ci-accept-fr-btn')?.addEventListener('click', async (e) => {
+        setBusy(e.currentTarget, true, '...');
+        try {
+          const res = await api.acceptFriendRequest(fullUser.incomingRequestId);
+          if (state.me && typeof res.friendsCount === 'number') { state.me.friendsCount = res.friendsCount; emit('me:updated', state.me); }
+          toast('Friend request accepted!', 'success'); emit('friends:refresh'); emit('status:refresh'); await refreshDmExtras();
+        } catch (err) { toast(err.message || 'Could not accept'); setBusy(e.currentTarget, false); }
+      });
+      body.querySelector('#ci-decline-fr-btn')?.addEventListener('click', async (e) => {
+        setBusy(e.currentTarget, true, '...');
+        try { await api.declineFriendRequest(fullUser.incomingRequestId); toast('Declined'); emit('friends:refresh'); await refreshDmExtras(); }
+        catch (err) { toast(err.message || 'Could not decline'); setBusy(e.currentTarget, false); }
+      });
+      body.querySelector('#ci-unfriend-btn')?.addEventListener('click', async () => {
+        const ok = await confirmSheet({ title: 'Remove friend', message: `Remove ${displayName} from your friends?`, confirmText: 'Remove Friend', danger: true });
+        if (!ok) return;
+        try {
+          const res = await api.removeFriend(u.id);
+          if (state.me && typeof res.userFriendsCount === 'number') { state.me.friendsCount = res.userFriendsCount; emit('me:updated', state.me); }
+          toast('Friend removed'); emit('friends:refresh'); emit('status:refresh'); await refreshDmExtras();
+        } catch (err) { toast(err.message || 'Could not remove friend'); }
+      });
+      body.querySelector('#ci-follow-btn')?.addEventListener('click', async () => {
+        try {
+          const res = await api.followUser(u.id);
+          if (fullUser) fullUser.isFollowing = res.following;
+          toast(res.following ? `Following ${displayName}` : `Unfollowed ${displayName}`);
+          emit('following:changed', { userId: u.id, isFollowing: res.following });
+          drawDm();
+        } catch (err) { toast(err.message || 'Could not update follow'); }
+      });
+    };
+
+    const refreshDmExtras = async () => {
+      const [profRes, mediaRes] = await Promise.allSettled([
+        !isNotes && u.id ? api.userProfile(u.id) : Promise.resolve(null),
+        api.searchMessages(conv.id, '', 'media')
+      ]);
+      if (profRes.status === 'fulfilled' && profRes.value?.user) fullUser = profRes.value.user;
+      if (mediaRes.status === 'fulfilled' && Array.isArray(mediaRes.value?.messages)) mediaCount = mediaRes.value.messages.length;
+      if (isContactInfoOpen() && state.activeConv?.id === conv.id) drawDm();
+    };
+
+    drawDm();
+    refreshDmExtras();
+    return;
+  }
+
+  // Group or Channel full screen info
+  const isChannel = conv.type === 'channel';
+  showContactInfoScreen(isChannel ? 'Channel Info' : 'Group Info');
+  els.contactInfoBody.innerHTML = `<div class="ci-wrap"><div class="ci-hero"><div class="skeleton" style="width:92px;height:92px;border-radius:50%"></div><div class="skeleton" style="width:180px;height:22px;margin-top:10px"></div></div></div>`;
+
+  try {
+    const [mRes, mediaRes] = await Promise.all([
+      api.members(conv.id),
+      api.searchMessages(conv.id, '', 'media').catch(() => ({ messages: [] }))
+    ]);
+    const members = mRes.members || [];
+    const mediaCount = Array.isArray(mediaRes.messages) ? mediaRes.messages.length : 0;
     const actorRole = conv.role || conv.members?.[state.me?.id]?.role || (String(conv.owner_id) === String(state.me?.id) ? 'owner' : null);
-    const canManage = ['owner', 'admin'].includes(actorRole) || Boolean(state.me?.isAdmin);
+    const canManageConv = ['owner', 'admin'].includes(actorRole) || Boolean(state.me?.isAdmin);
     const canChangeRoles = actorRole === 'owner' || Boolean(state.me?.isAdmin);
     const convAvatar = { displayName: conversationTitle(conv), avatarUrl: conv.avatar_url, avatarColor: conv.avatar_color || '#0A84FF' };
-    const picButtonText = `Change ${conv.type === 'channel' ? 'channel' : 'group'} picture`;
+    const picButtonText = `Change ${isChannel ? 'channel' : 'group'} picture`;
     const whoCanPin = conv.settings?.who_can_pin || 'all';
 
-    openSheet({
-      title: escapeHtml(conv.type === 'channel' ? 'Channel Information' : 'Group Information'),
-      body: `<div class="sheet-pad center stack" style="align-items:center;text-align:center;padding:16px 12px;border-bottom:1px solid var(--line)">
-        <div style="width:76px;height:76px;border-radius:50%;overflow:hidden;margin:0 auto 10px;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,0.5);border:2px solid var(--line)">
-          ${avatar(convAvatar, { size: 'lg' })}
-        </div>
-        <div style="font-size:19px;font-weight:750">${escapeHtml(conversationTitle(conv))} ${verifyBadge(conversationIsVerified(conv))}</div>
-        <div class="muted" style="font-size:12px;margin-top:2px">${conv.type === 'channel' ? 'Broadcast Channel' : 'Group Chat'} · ${members.length} member${members.length === 1 ? '' : 's'}</div>
-        ${canManage ? `<button type="button" class="btn btn-ghost btn-sm" id="info-change-avatar-btn" style="margin-top:10px">${icon('camera')} ${picButtonText}</button>` : ''}
+    els.contactInfoBody.innerHTML = `<div class="ci-wrap">
+      <div class="ci-hero">
+        <div class="ci-avatar-lg">${avatar(convAvatar, { size: 'xl' })}</div>
+        <div class="ci-name">${escapeHtml(conversationTitle(conv))} ${verifyBadge(conversationIsVerified(conv))}</div>
+        <div class="ci-sub">${isChannel ? 'Broadcast Channel' : 'Group Chat'} · ${members.length} member${members.length === 1 ? '' : 's'}</div>
+        ${canManageConv ? `<button type="button" class="ci-pill-btn" id="info-change-avatar-btn" style="margin-top:8px">${icon('camera')} ${picButtonText}</button>` : ''}
       </div>
-      ${conv.type === 'group' ? `
-        <div class="sheet-pad" style="border-bottom:1px solid var(--line)">
-          <label class="field">
-            <span class="field-label">Who can pin messages</span>
-            ${canManage ? `<select class="input" id="info-who-can-pin">
-              <option value="all" ${whoCanPin === 'all' ? 'selected' : ''}>All group members</option>
-              <option value="admins" ${whoCanPin === 'admins' ? 'selected' : ''}>Admins &amp; owner only</option>
-            </select>` : `<div class="muted" style="font-size:13px">${whoCanPin === 'admins' ? 'Admins & owner only' : 'All group members'}</div>`}
-          </label>
-        </div>
-      ` : ''}
-      <div class="sheet-pad"><div class="settings-group-title">${members.length} member${members.length === 1 ? '' : 's'}</div></div>
-      <div class="sheet-body">${members.map((m) => {
-        const roleLabel = m.role === 'owner' ? 'Owner' : m.role === 'admin' ? 'Admin' : 'Member';
-        const muted = Boolean(m.muted_until);
-        return `<div class="option member-management-row">
-        ${avatar({ displayName: m.display_name, avatarUrl: m.avatar_url, avatarColor: m.avatar_color }, { size: 'sm' })}
-        <span class="option-copy">${escapeHtml(m.display_name || 'User')} ${verifyBadge(m.is_verified)}<small>${escapeHtml(m.nova_id || '')} · ${roleLabel}${muted ? ' · muted' : ''}</small></span>
-        ${String(m.id) === String(conv.owner_id) ? '<span class="pill">Owner</span>' : ''}
-        ${m.id !== conv.owner_id && canManage ? `<span class="member-actions">
-          ${canChangeRoles ? `<button type="button" class="btn btn-ghost btn-sm" data-member-role="${escapeHtml(m.id)}" data-role="${m.role === 'admin' ? 'member' : 'admin'}" title="${m.role === 'admin' ? 'Demote' : 'Promote'}">${icon(m.role === 'admin' ? 'arrow-down' : 'arrow-up')}${m.role === 'admin' ? 'Demote' : 'Promote'}</button>` : ''}
-          ${canChangeRoles ? `<button type="button" class="btn btn-ghost btn-sm" data-transfer-owner="${escapeHtml(m.id)}">${icon('share')}Make owner</button>` : ''}
-          <button type="button" class="btn btn-ghost btn-sm" data-member-moderation="${escapeHtml(m.id)}" data-moderation-action="${muted ? 'unmute' : 'mute'}" title="${muted ? 'Unmute' : 'Mute'}">${icon(muted ? 'volume' : 'volume-off')}${muted ? 'Unmute' : 'Mute'}</button>
-          <button type="button" class="btn btn-ghost btn-sm danger-text" data-member-moderation="${escapeHtml(m.id)}" data-moderation-action="kick" title="Remove">${icon('user-minus')}Remove</button>
-          <button type="button" class="btn btn-ghost btn-sm danger-text" data-member-moderation="${escapeHtml(m.id)}" data-moderation-action="ban" title="Ban">${icon('ban')}Ban</button>
-        </span>` : ''}
-      </div>`;
-      }).join('')}</div>`,
-      footer: `<div class="sheet-pad stack">
-        ${canManage ? `<button type="button" class="btn btn-primary btn-block" id="footer-change-avatar-btn">${icon('camera')} ${picButtonText}</button>` : ''}
-        ${conv.type === 'group' && canManage ? `<button class="btn btn-ghost btn-block" id="add-group-members">${icon('user-plus')} Add members</button>` : ''}
-        ${conv.type === 'channel' && (String(conv.owner_id) === String(state.me?.id) || state.me?.isAdmin) ? `<button class="btn btn-ghost btn-block" id="rename-channel">${icon('edit')} Rename channel</button>` : ''}
-        ${['group', 'channel'].includes(conv.type) && canManage ? `<button class="btn btn-ghost btn-block" id="toggle-conversation-lock">${icon(conv.is_locked ? 'unlock' : 'lock')} ${conv.is_locked ? (conv.type === 'channel' ? 'Resume channel' : 'Unlock group') : (conv.type === 'channel' ? 'Pause channel' : 'Lock group')}</button>` : ''}
-        ${conv.invite_code ? `<button class="btn btn-ghost btn-block" id="copy-invite">${icon('link')} Copy invite code</button><button class="btn btn-ghost btn-block" id="custom-invite">Customize invite code</button>` : ''}
-        <button class="btn btn-ghost btn-block" id="group-chat-wallpaper">${icon('image')} Chat wallpaper</button>
-      </div>`,
-      onMount(sheet) {
-        sheet.querySelector('#info-change-avatar-btn')?.addEventListener('click', () => openChangePicturePicker(conv));
-        sheet.querySelector('#footer-change-avatar-btn')?.addEventListener('click', () => openChangePicturePicker(conv));
-        sheet.querySelector('#group-chat-wallpaper')?.addEventListener('click', () => { closeSheet(); openWallpaperPicker({ conv }); });
-        sheet.querySelector('#info-who-can-pin')?.addEventListener('change', async (e) => {
-          const val = e.target.value;
-          try {
-            const result = await api.updateConversation(conv.id, { settings: { who_can_pin: val } });
-            Object.assign(conv, result.conversation || {});
-            toast(val === 'admins' ? 'Only admins can pin messages' : 'All members can pin messages', 'success');
-          } catch (err) {
-            toast(err.message || 'Could not update pin permission');
-          }
-        });
-        sheet.querySelectorAll('[data-transfer-owner]').forEach((button) => button.addEventListener('click', async () => {
-          const member = members.find((item) => String(item.id) === String(button.dataset.transferOwner));
-          const ok = await confirmSheet({ title: 'Transfer ownership', message: `Make ${member?.display_name || 'this member'} the new owner? You will become an admin.`, confirmText: 'Transfer', danger: true });
+
+      ${quickActionCirclesHtml([
+        { id: 'ci-qa-msg', ico: 'message-dot', label: 'Messages' },
+        { id: 'ci-qa-audio', ico: 'phone', label: 'Audio' },
+        { id: 'ci-qa-video', ico: 'video', label: 'Video' },
+        { id: 'ci-qa-search', ico: 'search', label: 'Search' }
+      ])}
+
+      <div class="ci-card">
+        ${infoRowHtml('ci-search-chat', 'search', 'Search in this chat', { chevron: true })}
+        ${infoRowHtml('ci-shared-media', 'image', 'Shared Media', { value: String(mediaCount), chevron: true })}
+        ${infoRowHtml('ci-mute', 'bell', 'Mute notifications', { value: conv.muted ? 'On' : 'Off', chevron: true })}
+        ${infoRowHtml('ci-wallpaper', 'image', 'Wallpaper', { chevron: true })}
+        ${infoRowHtml('ci-remind', 'clock', 'Remind me later', { chevron: true })}
+        ${infoRowHtml('ci-pin', 'pin', conv.pinned ? 'Unpin chat' : 'Pin chat', { value: conv.pinned ? 'Pinned' : '' })}
+        ${infoRowHtml('ci-archive', 'archive', conv.archived ? 'Unarchive chat' : 'Archive chat')}
+      </div>
+
+      ${(canManageConv || conv.invite_code || conv.type === 'group') ? `<div class="ci-card">
+        ${conv.type === 'group' && canManageConv ? infoRowHtml('add-group-members', 'user-plus', 'Add members', { chevron: true }) : ''}
+        ${canManageConv ? infoRowHtml('rename-conv-btn', 'edit', isChannel ? 'Rename channel' : 'Rename group', { chevron: true }) : ''}
+        ${canManageConv ? infoRowHtml('toggle-conversation-lock', conv.is_locked ? 'unlock' : 'lock', conv.is_locked ? (isChannel ? 'Resume channel' : 'Unlock group') : (isChannel ? 'Pause channel' : 'Lock group')) : ''}
+        ${conv.invite_code ? `<div class="ci-id-row">
+          <div class="ci-id-copy">
+            <span class="ci-id-label">INVITE CODE</span>
+            <span class="ci-id-val">${escapeHtml(conv.invite_code)}</span>
+          </div>
+          <div class="row" style="gap:6px">
+            <button type="button" class="ci-pill-btn" id="copy-invite">Copy</button>
+            ${canManageConv ? `<button type="button" class="ci-pill-btn" id="custom-invite">Edit</button>` : ''}
+          </div>
+        </div>` : ''}
+        ${conv.type === 'group' ? `<div class="ci-row static" style="justify-content:space-between">
+          <span class="ci-row-label">Who can pin messages</span>
+          ${canManageConv ? `<select class="input ci-inline-select" id="info-who-can-pin">
+            <option value="all" ${whoCanPin === 'all' ? 'selected' : ''}>All members</option>
+            <option value="admins" ${whoCanPin === 'admins' ? 'selected' : ''}>Admins only</option>
+          </select>` : `<span class="ci-row-value">${whoCanPin === 'admins' ? 'Admins only' : 'All members'}</span>`}
+        </div>` : ''}
+      </div>` : ''}
+
+      <div class="ci-section-label">${members.length} member${members.length === 1 ? '' : 's'}</div>
+      <div class="ci-card">
+        ${members.map((m) => {
+          const roleLabel = m.role === 'owner' ? 'Owner' : m.role === 'admin' ? 'Admin' : 'Member';
+          const muted = Boolean(m.muted_until);
+          const isMe = String(m.id) === String(state.me?.id);
+          return `<div class="ci-member-row">
+            <button type="button" class="ci-member-main" data-open-member="${escapeHtml(m.id)}"${isMe ? ' disabled' : ''}>
+              ${avatar({ displayName: m.display_name, avatarUrl: m.avatar_url, avatarColor: m.avatar_color }, { size: 'sm' })}
+              <span class="ci-row-copy">
+                <b>${escapeHtml(m.display_name || 'User')} ${verifyBadge(m.is_verified)}</b>
+                <small>${escapeHtml(m.nova_id || '')} · ${roleLabel}${muted ? ' · muted' : ''}</small>
+              </span>
+              ${String(m.id) === String(conv.owner_id) ? '<span class="pill">Owner</span>' : ''}
+            </button>
+            ${m.id !== conv.owner_id && canManageConv ? `<div class="member-actions ci-member-actions">
+              ${canChangeRoles ? `<button type="button" class="btn btn-ghost btn-sm" data-member-role="${escapeHtml(m.id)}" data-role="${m.role === 'admin' ? 'member' : 'admin'}">${m.role === 'admin' ? 'Demote' : 'Promote'}</button>` : ''}
+              ${canChangeRoles ? `<button type="button" class="btn btn-ghost btn-sm" data-transfer-owner="${escapeHtml(m.id)}">Make owner</button>` : ''}
+              <button type="button" class="btn btn-ghost btn-sm" data-member-moderation="${escapeHtml(m.id)}" data-moderation-action="${muted ? 'unmute' : 'mute'}">${muted ? 'Unmute' : 'Mute'}</button>
+              <button type="button" class="btn btn-ghost btn-sm danger-text" data-member-moderation="${escapeHtml(m.id)}" data-moderation-action="kick">Remove</button>
+              <button type="button" class="btn btn-ghost btn-sm danger-text" data-member-moderation="${escapeHtml(m.id)}" data-moderation-action="ban">Ban</button>
+            </div>` : ''}
+          </div>`;
+        }).join('')}
+      </div>
+
+      <div class="ci-card">
+        ${infoRowHtml('ci-clear', 'trash', 'Clear my chat', { danger: true })}
+        ${!canManageConv ? infoRowHtml('ci-leave', 'logout', isChannel ? 'Leave channel' : 'Leave group', { danger: true }) : ''}
+        ${canManageConv ? infoRowHtml('ci-delete', 'trash', isChannel ? 'Delete channel' : 'Delete group', { danger: true }) : ''}
+      </div>
+    </div>`;
+
+    const body = els.contactInfoBody;
+    body.querySelector('#ci-qa-msg')?.addEventListener('click', closeContactInfo);
+    body.querySelector('#ci-qa-audio')?.addEventListener('click', () => { closeContactInfo(); startCall('voice'); });
+    body.querySelector('#ci-qa-video')?.addEventListener('click', () => { closeContactInfo(); startCall('video'); });
+    body.querySelector('#ci-qa-search')?.addEventListener('click', () => { closeContactInfo(); toggleSearch(true); });
+    body.querySelector('#ci-search-chat')?.addEventListener('click', () => { closeContactInfo(); toggleSearch(true); });
+    body.querySelector('#ci-shared-media')?.addEventListener('click', () => renderSharedMediaSubview(conv, 'media'));
+    body.querySelector('#ci-mute')?.addEventListener('click', async () => { await handleChatAction('mute', conv, actorRole); await renderFullContactInfo(conv); });
+    body.querySelector('#ci-wallpaper')?.addEventListener('click', () => openWallpaperPicker({ conv }));
+    body.querySelector('#ci-remind')?.addEventListener('click', () => openReminderSheet(conv));
+    body.querySelector('#ci-pin')?.addEventListener('click', async () => { await handleChatAction('pin', conv, actorRole); await renderFullContactInfo(conv); });
+    body.querySelector('#ci-archive')?.addEventListener('click', async () => { await handleChatAction('archive', conv, actorRole); if (!conv.archived) await renderFullContactInfo(conv); });
+    body.querySelector('#ci-clear')?.addEventListener('click', () => handleChatAction('clear', conv, actorRole));
+    body.querySelector('#ci-leave')?.addEventListener('click', () => handleChatAction('leave', conv, actorRole));
+    body.querySelector('#ci-delete')?.addEventListener('click', () => handleChatAction('delete', conv, actorRole));
+    body.querySelector('#info-change-avatar-btn')?.addEventListener('click', () => openChangePicturePicker(conv));
+    body.querySelector('#add-group-members')?.addEventListener('click', async () => { await addMemberFlow(conv); await renderFullContactInfo(conv); });
+    body.querySelector('#rename-conv-btn')?.addEventListener('click', async () => { await handleChatAction('rename', conv, actorRole); await renderFullContactInfo(conv); });
+    body.querySelector('#info-who-can-pin')?.addEventListener('change', async (e) => {
+      const val = e.target.value;
+      try {
+        const result = await api.updateConversation(conv.id, { settings: { who_can_pin: val } });
+        Object.assign(conv, result.conversation || {});
+        toast(val === 'admins' ? 'Only admins can pin messages' : 'All members can pin messages', 'success');
+      } catch (err) { toast(err.message || 'Could not update pin permission'); }
+    });
+    body.querySelectorAll('[data-open-member]').forEach((btn) => {
+      btn.addEventListener('click', () => openMemberProfileInContactInfo(btn.dataset.openMember));
+    });
+    body.querySelectorAll('[data-transfer-owner]').forEach((button) => button.addEventListener('click', async () => {
+      const member = members.find((item) => String(item.id) === String(button.dataset.transferOwner));
+      const ok = await confirmSheet({ title: 'Transfer ownership', message: `Make ${member?.display_name || 'this member'} the new owner? You will become an admin.`, confirmText: 'Transfer', danger: true });
+      if (!ok) return;
+      try { await api.transferOwnership(conv.id, button.dataset.transferOwner); Object.assign(conv, { owner_id: button.dataset.transferOwner, role: 'admin' }); toast('Ownership transferred', 'success'); await renderFullContactInfo(conv); }
+      catch (err) { toast(err.message || 'Could not transfer ownership'); }
+    }));
+    body.querySelectorAll('[data-member-role]').forEach((button) => button.addEventListener('click', async () => {
+      try {
+        await api.updateMemberRole(conv.id, button.dataset.memberRole, button.dataset.role);
+        toast(button.dataset.role === 'admin' ? 'Member promoted' : 'Admin demoted', 'success');
+        await renderFullContactInfo(conv);
+      } catch (err) { toast(err.message || 'Could not update role'); }
+    }));
+    body.querySelectorAll('[data-member-moderation]').forEach((button) => button.addEventListener('click', async () => {
+      const action = button.dataset.moderationAction;
+      const targetId = button.dataset.memberModeration;
+      try {
+        if (action === 'kick') {
+          const member = members.find((item) => String(item.id) === String(targetId));
+          const ok = await confirmSheet({ title: 'Remove member', message: `Remove ${member?.display_name || 'this member'} from the group?`, confirmText: 'Remove', danger: true });
           if (!ok) return;
-          try { await api.transferOwnership(conv.id, button.dataset.transferOwner); Object.assign(conv, { owner_id: button.dataset.transferOwner, role: 'admin' }); toast('Ownership transferred', 'success'); closeSheet(); openConversationInfo(); }
-          catch (err) { toast(err.message || 'Could not transfer ownership'); }
-        }));
-        sheet.querySelectorAll('[data-member-role]').forEach((button) => button.addEventListener('click', async () => {
-          try {
-            await api.updateMemberRole(conv.id, button.dataset.memberRole, button.dataset.role);
-            toast(button.dataset.role === 'admin' ? 'Member promoted' : 'Admin demoted', 'success');
-            closeSheet();
-            openConversationInfo();
-          } catch (err) { toast(err.message || 'Could not update role'); }
-        }));
-        sheet.querySelectorAll('[data-member-moderation]').forEach((button) => button.addEventListener('click', async () => {
-          const action = button.dataset.moderationAction;
-          const targetId = button.dataset.memberModeration;
-          try {
-            if (action === 'kick') {
-              const member = members.find((item) => String(item.id) === String(targetId));
-              const ok = await confirmSheet({
-                title: 'Remove member',
-                message: `Remove ${member?.display_name || 'this member'} from the group?`,
-                confirmText: 'Remove',
-                danger: true
-              });
-              if (!ok) return;
-              await api.removeMember(conv.id, targetId);
-              toast('Member removed', 'success');
-            } else {
-              if (action === 'ban') {
-                const member = members.find((item) => String(item.id) === String(targetId));
-                const ok = await confirmSheet({
-                  title: 'Ban member',
-                  message: `Ban ${member?.display_name || 'this member'}? They will be removed and cannot rejoin.`,
-                  confirmText: 'Ban',
-                  danger: true
-                });
-                if (!ok) return;
-              }
-              await api.moderateMember(conv.id, targetId, action);
-              const labels = { ban: 'Member banned', mute: 'Member muted', unmute: 'Member unmuted' };
-              toast(labels[action] || 'Updated', 'success');
-            }
-            closeSheet();
-            openConversationInfo();
-          } catch (err) { toast(err.message || 'Could not update member'); }
-        }));
-        sheet.querySelector('#add-group-members')?.addEventListener('click', () => {
-          closeSheet();
-          addMemberFlow(conv);
-        });
-        sheet.querySelector('#rename-channel')?.addEventListener('click', () => {
-          closeSheet();
-          handleChatAction('rename', conv, role);
-        });
-        sheet.querySelector('#toggle-conversation-lock')?.addEventListener('click', async () => {
-          const button = sheet.querySelector('#toggle-conversation-lock');
-          setBusy(button, true, conv.is_locked ? 'Resuming...' : 'Locking...');
-          try {
-            const result = await api.updateConversation(conv.id, { isLocked: !conv.is_locked });
-            Object.assign(conv, result.conversation || {}, { is_locked: !conv.is_locked });
-            closeSheet();
-            renderHeader();
-            toast(conv.is_locked ? (conv.type === 'channel' ? 'Channel paused' : 'Group locked') : (conv.type === 'channel' ? 'Channel resumed' : 'Group unlocked'), 'success');
-          } catch (err) { toast(err.message || 'Could not change lock state'); setBusy(button, false); }
-        });
-        sheet.querySelector('#copy-invite')?.addEventListener('click', async () => {
-          try { await navigator.clipboard.writeText(conv.invite_code); toast('Copied', 'success'); } catch { toast(conv.invite_code); }
-        });
-        sheet.querySelector('#custom-invite')?.addEventListener('click', async () => {
-          const code = await promptSheet({ title: 'Custom invite code', label: '6–40 letters, numbers, - or _', value: conv.invite_code, confirmText: 'Save' });
-          if (!code) return;
-          try { const result = await api.updateConversation(conv.id, { inviteCode: code }); conv.invite_code = result.conversation.invite_code || code.toUpperCase(); toast('Invite code updated', 'success'); }
-          catch (err) { toast(err.message || 'Could not update invite'); }
-        });
-      }
+          await api.removeMember(conv.id, targetId);
+          toast('Member removed', 'success');
+        } else {
+          if (action === 'ban') {
+            const member = members.find((item) => String(item.id) === String(targetId));
+            const ok = await confirmSheet({ title: 'Ban member', message: `Ban ${member?.display_name || 'this member'}?`, confirmText: 'Ban', danger: true });
+            if (!ok) return;
+          }
+          await api.moderateMember(conv.id, targetId, action);
+          const labels = { ban: 'Member banned', mute: 'Member muted', unmute: 'Member unmuted' };
+          toast(labels[action] || 'Updated', 'success');
+        }
+        await renderFullContactInfo(conv);
+      } catch (err) { toast(err.message || 'Could not update member'); }
+    }));
+    body.querySelector('#toggle-conversation-lock')?.addEventListener('click', async () => {
+      try {
+        const result = await api.updateConversation(conv.id, { isLocked: !conv.is_locked });
+        Object.assign(conv, result.conversation || {}, { is_locked: !conv.is_locked });
+        renderHeader();
+        toast(conv.is_locked ? (isChannel ? 'Channel paused' : 'Group locked') : (isChannel ? 'Channel resumed' : 'Group unlocked'), 'success');
+        await renderFullContactInfo(conv);
+      } catch (err) { toast(err.message || 'Could not change lock state'); }
+    });
+    body.querySelector('#copy-invite')?.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(conv.invite_code); toast('Copied', 'success'); } catch { toast(conv.invite_code); }
+    });
+    body.querySelector('#custom-invite')?.addEventListener('click', async () => {
+      const code = await promptSheet({ title: 'Custom invite code', label: '6–40 letters, numbers, - or _', value: conv.invite_code, confirmText: 'Save' });
+      if (!code) return;
+      try { const result = await api.updateConversation(conv.id, { inviteCode: code }); conv.invite_code = result.conversation.invite_code || code.toUpperCase(); toast('Invite code updated', 'success'); await renderFullContactInfo(conv); }
+      catch (err) { toast(err.message || 'Could not update invite'); }
     });
   } catch (err) {
-    toast(err.message || 'Could not load members');
+    els.contactInfoBody.innerHTML = `<div class="ci-wrap">${errorState({ title: 'Could not load conversation info', subtitle: err.message || '' })}</div>`;
   }
 }
 

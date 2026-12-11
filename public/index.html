@@ -24,7 +24,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/app.css?v=12">
-<link rel="stylesheet" href="css/reference-upgrade.css?v=16">
+<link rel="stylesheet" href="css/reference-upgrade.css?v=17">
 </head>
 <body class="theme-light">
 
@@ -221,6 +221,7 @@
       <div class="header-left">
         <button class="icon-btn" id="menu-btn" aria-label="Open menu" aria-expanded="false" aria-controls="side-drawer" title="Menu">
           <svg class="icon"><use href="#i-menu"></use></svg>
+          <span class="badge hidden" id="chats-more-badge">0</span>
         </button>
         <button class="icon-btn back-btn hidden" id="archive-back-btn" aria-label="Back to all chats" title="Back to all chats">
           <svg class="icon"><use href="#i-arrow-left"></use></svg>
@@ -237,52 +238,6 @@
         <button type="button" class="icon-btn header-circle-btn" id="header-updates-quick-btn" aria-label="Updates feed" title="Updates">
           <svg class="icon"><use href="#i-updates"></use></svg>
         </button>
-        <div class="header-menu-anchor" id="chats-more-wrap">
-          <button type="button" class="icon-btn header-more-btn header-circle-btn" id="chats-more-btn" aria-label="More options" aria-haspopup="menu" aria-expanded="false" aria-controls="chats-more-menu" title="More options">
-            <svg class="icon"><use href="#i-more-vertical"></use></svg>
-            <span class="badge hidden" id="chats-more-badge">0</span>
-          </button>
-          <div class="header-submenu hidden" id="chats-more-menu" role="menu" aria-label="Chat menu">
-            <button type="button" class="header-submenu-item is-admin hidden" id="admin-btn" role="menuitem" hidden>
-              <span class="header-submenu-icon is-admin"><svg class="icon"><use href="#i-shield"></use></svg></span>
-              <span class="header-submenu-label">Admin Panel</span>
-            </button>
-            <button type="button" class="header-submenu-item" id="new-chat-btn" role="menuitem">
-              <span class="header-submenu-icon"><svg class="icon"><use href="#i-plus"></use></svg></span>
-              <span class="header-submenu-label">New Chat</span>
-            </button>
-            <button type="button" class="header-submenu-item" id="new-group-btn" role="menuitem">
-              <span class="header-submenu-icon"><svg class="icon"><use href="#i-users"></use></svg></span>
-              <span class="header-submenu-label">New Group</span>
-            </button>
-            <button type="button" class="header-submenu-item" id="chats-global-search-btn" role="menuitem">
-              <span class="header-submenu-icon"><svg class="icon"><use href="#i-search"></use></svg></span>
-              <span class="header-submenu-label">Search Messages</span>
-            </button>
-            <button type="button" class="header-submenu-item" id="chats-msg-req-btn" role="menuitem">
-              <span class="header-submenu-icon"><svg class="icon"><use href="#i-message"></use></svg></span>
-              <span class="header-submenu-label">Message Requests</span>
-              <span class="submenu-badge hidden" id="chats-msg-req-badge">0</span>
-            </button>
-            <button type="button" class="header-submenu-item" id="notifications-btn" role="menuitem">
-              <span class="header-submenu-icon"><svg class="icon"><use href="#i-bell"></use></svg></span>
-              <span class="header-submenu-label">Notifications</span>
-              <span class="submenu-badge hidden" id="notif-badge">0</span>
-            </button>
-            <button type="button" class="header-submenu-item" id="chats-more-ai-btn" role="menuitem">
-              <span class="header-submenu-icon"><svg class="icon"><use href="#i-sparkles"></use></svg></span>
-              <span class="header-submenu-label">AI Assistant</span>
-            </button>
-            <button type="button" class="header-submenu-item" id="header-status-btn" role="menuitem">
-              <span class="header-submenu-icon"><svg class="icon"><use href="#i-status"></use></svg></span>
-              <span class="header-submenu-label">Status &amp; Channels</span>
-            </button>
-            <button type="button" class="header-submenu-item" id="header-updates-btn" role="menuitem">
-              <span class="header-submenu-icon"><svg class="icon"><use href="#i-updates"></use></svg></span>
-              <span class="header-submenu-label">Updates</span>
-            </button>
-          </div>
-        </div>
       </div>
     </header>
     <label class="search floating-search-pill" for="chats-search">
@@ -653,6 +608,18 @@
     </form>
   </section>
 
+  <!-- CONTACT / CONVERSATION INFO (Full Screen) -->
+  <section class="screen contact-info-screen hidden" id="screen-contact-info" data-screen="contact-info" aria-label="Contact Info" hidden>
+    <header class="contact-info-header">
+      <button type="button" class="icon-btn back" id="contact-info-back" aria-label="Back to conversation" title="Back">
+        <svg class="icon"><use href="#i-arrow-left"></use></svg>
+      </button>
+      <div class="contact-info-header-title truncate" id="contact-info-title">Contact Info</div>
+      <div class="contact-info-header-actions" id="contact-info-header-actions"></div>
+    </header>
+    <div class="contact-info-scroll scroll" id="contact-info-body" aria-live="polite"></div>
+  </section>
+
   <!-- AI ASSISTANT (Chat Pane just like DARK PAIR) -->
   <section class="screen chat-screen ai-screen hidden" id="screen-ai" data-screen="ai" aria-label="DARK AI" hidden>
     <div class="ai-sidebar-scrim hidden" id="ai-sidebar-scrim"></div>
@@ -840,6 +807,10 @@
     </div>
     <div class="drawer-group"><span class="drawer-section-label">Shortcuts</span>
       <button class="drawer-row hidden" id="drawer-admin"><span class="drawer-row-icon red"><svg class="icon"><use href="#i-shield"></use></svg></span><span>Admin Panel</span></button>
+      <button class="drawer-row" id="new-chat-btn"><span class="drawer-row-icon blue"><svg class="icon"><use href="#i-plus"></use></svg></span><span>New Chat</span></button>
+      <button class="drawer-row" id="new-group-btn"><span class="drawer-row-icon green"><svg class="icon"><use href="#i-users"></use></svg></span><span>New Group</span></button>
+      <button class="drawer-row" id="chats-global-search-btn"><span class="drawer-row-icon purple"><svg class="icon"><use href="#i-search"></use></svg></span><span>Search Messages</span></button>
+      <button class="drawer-row" id="notifications-btn"><span class="drawer-row-icon orange"><svg class="icon"><use href="#i-bell"></use></svg></span><span class="grow" style="text-align:left">Notifications</span><span class="drawer-badge hidden" id="notif-badge">0</span></button>
       <button class="drawer-row" data-drawer-tab="profile"><span class="drawer-row-icon pink"><svg class="icon"><use href="#i-user"></use></svg></span><span>My Profile</span></button>
       <button class="drawer-row" id="drawer-saved"><span class="drawer-row-icon blue"><svg class="icon"><use href="#i-bookmark"></use></svg></span><span>Saved Messages</span></button>
       <button class="drawer-row" data-drawer-filter="archived"><span class="drawer-row-icon yellow"><svg class="icon"><use href="#i-archive"></use></svg></span><span>Archived Chats</span></button>
@@ -876,6 +847,6 @@
 
 <div class="toast-host" id="toast-host" aria-live="polite"></div>
 
-<script type="module" src="js/app.js?v=20"></script>
+<script type="module" src="js/app.js?v=21"></script>
 </body>
 </html>

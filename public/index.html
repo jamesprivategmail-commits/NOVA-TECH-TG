@@ -155,22 +155,14 @@
       <button type="button" class="btn btn-primary btn-block" id="reveal-continue">Continue to DARK CHAT</button>
     </div>
 
-    <div id="firebase-google-auth" class="stack" style="gap:12px;margin-top:6px">
-      <div style="font-size:13px;color:var(--text-secondary,#8e8e93);text-align:center;line-height:1.45">
-        Sign in with Google to keep your account, DARK CHAT ID, contacts, and chats saved permanently in Firebase.
-      </div>
-      <button type="button" class="btn btn-primary btn-block" id="google-signin-btn" style="display:flex;align-items:center;justify-content:center;gap:10px;font-weight:600;padding:12px 16px">
-        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-          <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.2.8 3.9 1.5l2.7-2.6C16.9 3.3 14.7 2.4 12 2.4 6.7 2.4 2.4 6.7 2.4 12s4.3 9.6 9.6 9.6c5.5 0 9.2-3.9 9.2-9.4 0-.6-.1-1.1-.2-1.6H12z"/>
-        </svg>
-        <span>Continue with Google</span>
-      </button>
-    </div>
-
-    <form id="signup-form" class="auth-form hidden" autocomplete="off" novalidate>
+    <form id="signup-form" class="auth-form" autocomplete="on" novalidate>
       <label class="field">
         <span class="field-label">Display name</span>
-        <input type="text" id="signup-name" placeholder="What should people call you?" maxlength="60" required autocomplete="off">
+        <input type="text" id="signup-name" placeholder="What should people call you?" maxlength="60" required autocomplete="name">
+      </label>
+      <label class="field">
+        <span class="field-label">Email address</span>
+        <input type="email" id="signup-email" placeholder="you@example.com" maxlength="254" required autocomplete="email">
       </label>
       <label class="field">
         <span class="field-label">Password</span>
@@ -181,14 +173,14 @@
           </button>
         </div>
       </label>
-      <button type="submit" class="btn btn-primary btn-block" id="signup-submit">Create my DARK CHAT ID</button>
+      <button type="submit" class="btn btn-primary btn-block" id="signup-submit">Create account</button>
     </form>
 
-    <form id="login-form" class="auth-form hidden" autocomplete="off" novalidate>
+    <form id="login-form" class="auth-form hidden" autocomplete="on" novalidate>
       <div id="login-credentials" class="stack">
         <label class="field">
-          <span class="field-label">DARK CHAT ID or Email</span>
-          <input type="text" id="login-novaid" placeholder="Enter your DARK CHAT ID, phone, or email" required autocomplete="off">
+          <span class="field-label">Email address</span>
+          <input type="email" id="login-novaid" placeholder="you@example.com" maxlength="254" required autocomplete="email">
         </label>
         <label class="field">
           <span class="field-label">Password</span>
@@ -199,6 +191,9 @@
             </button>
           </div>
         </label>
+        <div style="text-align:right;margin-top:-4px">
+          <button type="button" class="link-btn" id="forgot-password-btn" style="font-size:12.5px">Forgot password?</button>
+        </div>
       </div>
       <div id="login-2fa-section" class="hidden stack twofa-wrap">
         <div class="twofa-card">
@@ -217,9 +212,23 @@
       <button type="submit" class="btn btn-primary btn-block" id="login-submit">Log in</button>
     </form>
 
-    <div class="auth-toggle hidden">
-      <span id="toggle-to-login">Already have a DARK CHAT ID? <button type="button" class="link-btn">Log in</button></span>
+    <div class="auth-toggle">
+      <span id="toggle-to-login">Already have an account? <button type="button" class="link-btn">Log in</button></span>
       <span id="toggle-to-signup" class="hidden">New here? <button type="button" class="link-btn">Create an account</button></span>
+    </div>
+
+    <div id="firebase-google-auth" class="stack" style="gap:10px;margin-top:14px">
+      <div style="display:flex;align-items:center;gap:10px;font-size:12px;color:var(--text-secondary,#8e8e93)">
+        <span style="flex:1;height:1px;background:var(--border,rgba(142,142,147,0.28))"></span>
+        <span>or</span>
+        <span style="flex:1;height:1px;background:var(--border,rgba(142,142,147,0.28))"></span>
+      </div>
+      <button type="button" class="btn btn-ghost btn-block" id="google-signin-btn" style="display:flex;align-items:center;justify-content:center;gap:10px;font-weight:600;padding:11px 16px;border:1px solid var(--border,rgba(142,142,147,0.35))">
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.2.8 3.9 1.5l2.7-2.6C16.9 3.3 14.7 2.4 12 2.4 6.7 2.4 2.4 6.7 2.4 12s4.3 9.6 9.6 9.6c5.5 0 9.2-3.9 9.2-9.4 0-.6-.1-1.1-.2-1.6H12z"/>
+        </svg>
+        <span>Continue with Google</span>
+      </button>
     </div>
     <div style="margin-top:12px;text-align:center">
       <button type="button" class="link-btn" id="auth-support-btn" style="font-size:12.5px">Account, Login &amp; Security Support</button>
@@ -886,6 +895,6 @@
 
 <div class="toast-host" id="toast-host" aria-live="polite"></div>
 
-<script type="module" src="js/app.js?v=25"></script>
+<script type="module" src="js/app.js?v=26"></script>
 </body>
 </html>

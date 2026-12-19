@@ -23,6 +23,10 @@ import {
   OperationType,
   handleFirestoreError,
   signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  updateProfile,
+  sendPasswordResetEmail,
   signOut,
   onAuthStateChanged,
   testConnection
@@ -100,7 +104,7 @@ function requireFb() {
 function requireUid() {
   const { auth } = requireFb();
   const uid = auth.currentUser?.uid || null;
-  if (!uid) throw new Error('Please sign in with Google to continue');
+  if (!uid) throw new Error('Please sign in to continue');
   return uid;
 }
 
@@ -185,7 +189,7 @@ async function fetchUserPrivate(uid) {
   }
 }
 
-async function ensureUserProfile(fbUser) {
+async function ensureUserProfile(fbUser, { displayNameOverride = '' } = {}) {
   const { db } = requireFb();
   const uid = fbUser.uid;
   const userRef = doc(db, 'users', uid);
@@ -200,7 +204,7 @@ async function ensureUserProfile(fbUser) {
 
   let publicData;
   if (!userSnap.exists()) {
-    const displayName = clampStr((fbUser.displayName || fbUser.email?.split('@')[0] || 'DARK CHAT User').trim(), 60, 'DARK CHAT User');
+    const displayName = clampStr((displayNameOverride || fbUser.displayName || fbUser.email?.split('@')[0] || 'DARK CHAT User').trim(), 60, 'DARK CHAT User');
     const avatarUrl = sanitizeSafeUrl(fbUser.photoURL);
     publicData = {
       uid,
@@ -276,6 +280,55 @@ export async function signInWithGoogle() {
   saveCachedMe(me);
   startRealtimeListeners(me.uid);
   return { user: me };
+}
+
+export async function signUpWithEmail(displayName, email, password) {
+  const cleanName = clampStr(String(displayName || '').trim(), 60);
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanName) throw new Error('Enter a display name');
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error('Enter a valid email address');
+  }
+  if (typeof password !== 'string' || password.length < 6) {
+    throw new Error('Password must be at least 6 characters');
+  }
+  const { auth } = await initFirebase();
+  const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+  await updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
+  void testConnection();
+  const me = await ensureUserProfile(cred.user, { displayNameOverride: cleanName });
+  activeAuthUid = me.uid;
+  state.me = me;
+  saveCachedMe(me);
+  startRealtimeListeners(me.uid);
+  return { user: me };
+}
+
+export async function signInWithEmail(email, password) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error('Enter a valid email address');
+  }
+  if (!password) throw new Error('Enter your password');
+  const { auth } = await initFirebase();
+  const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+  void testConnection();
+  const me = await ensureUserProfile(cred.user);
+  activeAuthUid = me.uid;
+  state.me = me;
+  saveCachedMe(me);
+  startRealtimeListeners(me.uid);
+  return { user: me };
+}
+
+export async function resetPasswordWithEmail(email) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new Error('Enter your email address first');
+  }
+  const { auth } = await initFirebase();
+  await sendPasswordResetEmail(auth, cleanEmail);
+  return { ok: true };
 }
 
 export async function signOutFirebase() {

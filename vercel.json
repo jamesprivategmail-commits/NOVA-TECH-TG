@@ -4,7 +4,7 @@
   "functions": {
     "api/index.js": {
       "maxDuration": 30,
-      "includeFiles": "{public/**,db/darkchat.sqlite,downloads/dark-chat.apk,capacitor.config.json}"
+      "includeFiles": "{public/**,firebase-applet-config.json,capacitor.config.json}"
     }
   },
   "rewrites": [

@@ -1,9 +1,16 @@
 // auth.js - signup / login / session screens
 import { api, ApiError } from './api.js';
-import { state, saveToken, saveCachedMe, clearSession, emit } from './state.js';
+import { state, saveCachedMe, clearSession, emit } from './state.js';
 import { $, toast, setBusy, icon } from './ui.js';
 import { openSupportHub } from './support.js';
-import { signInWithGoogle, signOutFirebase, isFirebaseSessionActive } from './firebaseEngine.js';
+import {
+  signInWithGoogle,
+  signUpWithEmail,
+  signInWithEmail,
+  resetPasswordWithEmail,
+  signOutFirebase,
+  isFirebaseSessionActive
+} from './firebaseEngine.js';
 
 let els = {};
 
@@ -19,24 +26,29 @@ export function initAuth() {
     login2faBack: $('#login-2fa-back'),
     loginSubmit: $('#login-submit'),
     signupName: $('#signup-name'),
+    signupEmail: $('#signup-email'),
     signupPassword: $('#signup-password'),
     loginNovaId: $('#login-novaid'),
     loginPassword: $('#login-password'),
+    forgotPwdBtn: $('#forgot-password-btn'),
     reveal: $('#nova-id-reveal'),
     revealValue: $('#revealed-nova-id'),
     copyBtn: $('#copy-id-btn'),
     revealContinue: $('#reveal-continue'),
     toLogin: $('#toggle-to-login'),
-    toSignup: $('#toggle-to-signup')
+    toSignup: $('#toggle-to-signup'),
+    toggleWrap: $('.auth-toggle'),
+    googleWrap: $('#firebase-google-auth')
   };
 
   els.toLogin.querySelector('button')?.addEventListener('click', () => switchMode('login'));
   els.toSignup.querySelector('button')?.addEventListener('click', () => switchMode('signup'));
   els.signupForm.addEventListener('submit', onSignup);
   els.loginForm.addEventListener('submit', onLogin);
+  els.forgotPwdBtn?.addEventListener('click', onForgotPassword);
   $('#google-signin-btn')?.addEventListener('click', onGoogleSignIn);
   els.login2faBack?.addEventListener('click', reset2faStep);
-  [els.loginNovaId, els.loginPassword, els.login2faPin, els.signupName, els.signupPassword].forEach((input) => {
+  [els.loginNovaId, els.loginPassword, els.login2faPin, els.signupName, els.signupEmail, els.signupPassword].forEach((input) => {
     input?.addEventListener('input', () => showError(''));
   });
   els.copyBtn.addEventListener('click', copyId);
@@ -69,7 +81,6 @@ function reset2faStep() {
   els.login2faSection?.classList.add('hidden');
   if (els.login2faPin) els.login2faPin.value = '';
   if (els.loginSubmit) els.loginSubmit.textContent = 'Log in';
-  els.loginPassword?.focus();
 }
 
 function switchMode(mode) {
@@ -80,8 +91,10 @@ function switchMode(mode) {
   els.loginForm.classList.toggle('hidden', !login);
   els.toLogin.classList.toggle('hidden', login);
   els.toSignup.classList.toggle('hidden', !login);
+  els.toggleWrap?.classList.remove('hidden');
+  els.googleWrap?.classList.remove('hidden');
   els.reveal.classList.add('hidden');
-  (login ? els.loginNovaId : els.signupName).focus();
+  (login ? els.loginNovaId : els.signupName)?.focus();
 }
 
 function showError(message) {
@@ -94,34 +107,77 @@ function showError(message) {
   els.error.classList.remove('hidden');
 }
 
+function formatAuthError(err, fallback = 'Authentication failed. Please try again.') {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || '');
+  if (code === 'auth/operation-not-allowed' || /operation-not-allowed/i.test(msg)) {
+    return 'Email & Password sign-in is not turned on yet. Enable it in Firebase Console → Authentication → Sign-in method → Email/Password.';
+  }
+  if (code === 'auth/email-already-in-use' || /email-already-in-use/i.test(msg)) {
+    return 'An account with this email already exists. Tap "Log in" below instead.';
+  }
+  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found' || /invalid-credential|wrong-password|user-not-found/i.test(msg)) {
+    return 'Incorrect email or password.';
+  }
+  if (code === 'auth/invalid-email' || /invalid-email/i.test(msg)) {
+    return 'Please enter a valid email address.';
+  }
+  if (code === 'auth/weak-password' || /weak-password/i.test(msg)) {
+    return 'Password must be at least 6 characters.';
+  }
+  if (code === 'auth/too-many-requests' || /too-many-requests/i.test(msg)) {
+    return 'Too many attempts. Please wait a minute and try again.';
+  }
+  if (code === 'auth/network-request-failed' || /network-request-failed/i.test(msg)) {
+    return 'Network error. Check your internet connection and try again.';
+  }
+  if (/popup-closed-by-user/i.test(code + msg)) {
+    return 'Sign-in popup was closed before completing.';
+  }
+  if (/popup-blocked/i.test(code + msg)) {
+    return 'Your browser blocked the Google popup. Use Email & Password above instead.';
+  }
+  if (/unauthorized-domain/i.test(code + msg)) {
+    return 'This domain is not authorized for Google Sign-In. Use Email & Password above instead.';
+  }
+  if (/quota exceeded/i.test(msg)) {
+    return 'Daily free Firestore quota exceeded. Please try again after midnight Pacific.';
+  }
+  return msg || fallback;
+}
+
 async function onSignup(event) {
   event.preventDefault();
   showError('');
   const btn = $('#signup-submit');
   if (btn?.disabled) return;
-  const name = els.signupName.value.trim();
-  const password = els.signupPassword.value;
+  const name = els.signupName?.value.trim() || '';
+  const email = els.signupEmail?.value.trim() || '';
+  const password = els.signupPassword?.value || '';
   if (!name) return showError('Enter a display name');
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return showError('Enter a valid email address');
   if (password.length < 6) return showError('Password must be at least 6 characters');
 
   setBusy(btn, true, 'Creating...');
   try {
-    const res = await api.signup(name, password);
-    if (!res?.token || !res?.user?.novaId) {
+    const res = await signUpWithEmail(name, email, password);
+    if (!res?.user?.novaId) {
       throw new ApiError('Account creation failed - please try again', 500);
     }
     state.lastLoginAt = Date.now();
-    saveToken(res.token);
     state.me = res.user;
     saveCachedMe(res.user);
     els.revealValue.textContent = res.user.novaId;
     els.reveal.classList.remove('hidden');
     els.signupForm.classList.add('hidden');
+    els.loginForm.classList.add('hidden');
     els.toLogin.classList.add('hidden');
     els.toSignup.classList.add('hidden');
+    els.toggleWrap?.classList.add('hidden');
+    els.googleWrap?.classList.add('hidden');
     els.signupForm.reset();
   } catch (err) {
-    showError(err instanceof ApiError ? err.message : 'Signup failed, try again');
+    showError(formatAuthError(err, 'Signup failed. Please try again.'));
   } finally {
     setBusy(btn, false);
   }
@@ -130,33 +186,18 @@ async function onSignup(event) {
 async function onLogin(event) {
   event.preventDefault();
   showError('');
-  const novaId = els.loginNovaId.value.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
-  const password = els.loginPassword.value;
-  if (!novaId || !password) return showError('Enter your DARK CHAT ID (or email) and password');
-
-  const is2faActive = els.login2faSection && !els.login2faSection.classList.contains('hidden');
-  let pin = null;
-  if (is2faActive) {
-    pin = els.login2faPin ? els.login2faPin.value.trim() : '';
-    if (!pin) return showError('Enter your 6-digit security PIN');
-    if (!/^\d{6}$/.test(pin)) return showError('PIN must be exactly 6 digits');
-  }
+  const email = (els.loginNovaId?.value || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  const password = els.loginPassword?.value || '';
+  if (!email || !password) return showError('Enter your email address and password');
 
   const btn = $('#login-submit');
-  setBusy(btn, true, is2faActive ? 'Verifying...' : 'Logging in...');
+  if (btn?.disabled) return;
+  setBusy(btn, true, 'Logging in...');
   try {
-    const res = await api.login(novaId, password, pin);
-    if (res.requireTwoFactor) {
-      els.loginCredentials?.classList.add('hidden');
-      els.login2faSection?.classList.remove('hidden');
-      if (els.loginSubmit) els.loginSubmit.textContent = 'Verify PIN & Log in';
-      els.login2faPin?.focus();
-      return;
-    }
-    if (!res?.token || !res?.user) {
+    const res = await signInWithEmail(email, password);
+    if (!res?.user) {
       throw new ApiError('Login failed - please try again', 500);
     }
-    saveToken(res.token);
     state.lastLoginAt = Date.now();
     state.me = res.user;
     saveCachedMe(res.user);
@@ -164,7 +205,25 @@ async function onLogin(event) {
     els.loginForm.reset();
     emit('auth:signed-in', res.user);
   } catch (err) {
-    showError(err instanceof ApiError ? err.message : 'Login failed, try again');
+    showError(formatAuthError(err, 'Login failed. Please try again.'));
+  } finally {
+    setBusy(btn, false);
+  }
+}
+
+async function onForgotPassword() {
+  showError('');
+  const email = (els.loginNovaId?.value || '').trim();
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return showError('Enter your email address above, then tap Forgot password.');
+  }
+  const btn = els.forgotPwdBtn;
+  setBusy(btn, true, 'Sending...');
+  try {
+    await resetPasswordWithEmail(email);
+    toast('Password reset email sent', 'success');
+  } catch (err) {
+    showError(formatAuthError(err, 'Could not send reset email.'));
   } finally {
     setBusy(btn, false);
   }
@@ -193,18 +252,7 @@ async function onGoogleSignIn() {
     saveCachedMe(res.user);
     emit('auth:signed-in', res.user);
   } catch (err) {
-    const msg = String(err?.message || '');
-    if (/popup-closed-by-user/i.test(msg)) {
-      showError('Sign-in popup was closed before completing.');
-    } else if (/popup-blocked/i.test(msg)) {
-      showError('Your browser blocked the sign-in popup. Allow popups and try again.');
-    } else if (/unauthorized-domain/i.test(msg)) {
-      showError('This preview domain is not yet authorized for Google Sign-In.');
-    } else if (/quota exceeded/i.test(msg)) {
-      showError('Daily free Firestore quota exceeded. Please try again after midnight Pacific.');
-    } else {
-      showError(msg || 'Google sign-in failed. Please try again.');
-    }
+    showError(formatAuthError(err, 'Google sign-in failed. Use Email & Password above instead.'));
   } finally {
     setBusy(btn, false);
   }
@@ -213,9 +261,12 @@ async function onGoogleSignIn() {
 export function showAuth() {
   els.screen?.classList.remove('hidden');
   $('#app')?.classList.add('hidden');
-  $('#firebase-google-auth')?.classList.remove('hidden');
-  els.signupForm?.classList.add('hidden');
+  els.googleWrap?.classList.remove('hidden');
+  els.toggleWrap?.classList.remove('hidden');
+  els.signupForm?.classList.remove('hidden');
   els.loginForm?.classList.add('hidden');
+  els.toLogin?.classList.remove('hidden');
+  els.toSignup?.classList.add('hidden');
   els.reveal?.classList.add('hidden');
   showError('');
 }

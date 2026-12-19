@@ -337,7 +337,7 @@ service cloud.firestore {
     match /users/{userId} {
       allow get: if isValidId(userId) && isSignedIn();
       allow list: if isSignedIn() && resource.data.isBanned != true;
-      allow create: if isValidId(userId) && isVerifiedUser() && isOwner(userId)
+      allow create: if isValidId(userId) && isSignedIn() && isOwner(userId)
         && isValidUser(incoming())
         && incoming().uid == request.auth.uid
         && incoming().isVerified == false
@@ -346,7 +346,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isValidId(userId) && isValidUser(incoming()) && (
         isAdmin() || (
-          isVerifiedUser() && isOwner(userId)
+          isSignedIn() && isOwner(userId)
           && incoming().uid == existing().uid
           && incoming().createdAt == existing().createdAt
           && incoming().isVerified == existing().isVerified
@@ -358,38 +358,38 @@ service cloud.firestore {
           ])
         )
       );
-      allow delete: if isValidId(userId) && (isAdmin() || (isVerifiedUser() && isOwner(userId)));
+      allow delete: if isValidId(userId) && (isAdmin() || (isSignedIn() && isOwner(userId)));
 
       // Private PII subcollection (owner or admin ONLY)
       match /private/{docId} {
         allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
         allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
-        allow create: if isValidId(userId) && isValidId(docId) && isVerifiedUser() && isOwner(userId)
+        allow create: if isValidId(userId) && isValidId(docId) && isSignedIn() && isOwner(userId)
           && isValidUserPrivate(incoming())
           && incoming().uid == request.auth.uid
           && incoming().updatedAt == request.time;
         allow update: if isValidId(userId) && isValidId(docId) && isValidUserPrivate(incoming()) && (
           isAdmin() || (
-            isVerifiedUser() && isOwner(userId)
+            isSignedIn() && isOwner(userId)
             && incoming().uid == existing().uid
             && incoming().updatedAt == request.time
             && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'blockedUserIds', 'privacySettings', 'updatedAt'])
           )
         );
-        allow delete: if isValidId(userId) && isValidId(docId) && (isAdmin() || (isVerifiedUser() && isOwner(userId)));
+        allow delete: if isValidId(userId) && isValidId(docId) && (isAdmin() || (isSignedIn() && isOwner(userId)));
       }
 
       // Friends subcollection
       match /friends/{friendId} {
         allow get: if isValidId(userId) && isValidId(friendId) && (isOwner(userId) || isOwner(friendId) || isAdmin());
         allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
-        allow create: if isValidId(userId) && isValidId(friendId) && isVerifiedUser()
+        allow create: if isValidId(userId) && isValidId(friendId) && isSignedIn()
           && (isOwner(userId) || isOwner(friendId))
           && isValidUserFriend(incoming())
           && incoming().friendUid == friendId
           && incoming().createdAt == request.time;
         allow update: if false;
-        allow delete: if isValidId(userId) && isValidId(friendId) && isVerifiedUser()
+        allow delete: if isValidId(userId) && isValidId(friendId) && isSignedIn()
           && (isOwner(userId) || isOwner(friendId) || isAdmin());
       }
     }
@@ -400,7 +400,7 @@ service cloud.firestore {
         && (resource.data.type == 'channel' || request.auth.uid in resource.data.memberIds || isAdmin());
       allow list: if isSignedIn()
         && (resource.data.type == 'channel' || request.auth.uid in resource.data.memberIds || isAdmin());
-      allow create: if isValidId(convId) && isVerifiedUser()
+      allow create: if isValidId(convId) && isSignedIn()
         && isValidConversation(incoming())
         && incoming().id == convId
         && incoming().ownerId == request.auth.uid
@@ -411,7 +411,7 @@ service cloud.firestore {
         && existsAfter(/databases/$(database)/documents/conversations/$(convId)/members/$(request.auth.uid));
       allow update: if isValidId(convId) && isValidConversation(incoming()) && (
         isAdmin() || (
-          isVerifiedUser()
+          isSignedIn()
           && incoming().id == existing().id
           && incoming().type == existing().type
           && incoming().createdAt == existing().createdAt
@@ -437,13 +437,13 @@ service cloud.firestore {
           )
         )
       );
-      allow delete: if isValidId(convId) && (isAdmin() || (isVerifiedUser() && existing().ownerId == request.auth.uid));
+      allow delete: if isValidId(convId) && (isAdmin() || (isSignedIn() && existing().ownerId == request.auth.uid));
 
       match /members/{memberId} {
         allow get: if isValidId(convId) && isValidId(memberId) && isSignedIn()
           && (isOwner(memberId) || isConvMember(convId) || isAdmin());
         allow list: if isValidId(convId) && isSignedIn() && (isConvMember(convId) || isAdmin());
-        allow create: if isValidId(convId) && isValidId(memberId) && isVerifiedUser()
+        allow create: if isValidId(convId) && isValidId(memberId) && isSignedIn()
           && isValidConversationMember(incoming())
           && incoming().uid == memberId
           && incoming().joinedAt == request.time
@@ -457,7 +457,7 @@ service cloud.firestore {
           );
         allow update: if isValidId(convId) && isValidId(memberId) && isValidConversationMember(incoming()) && (
           isAdmin() || (
-            isVerifiedUser()
+            isSignedIn()
             && incoming().uid == existing().uid
             && incoming().joinedAt == existing().joinedAt
             && (
@@ -466,14 +466,14 @@ service cloud.firestore {
             )
           )
         );
-        allow delete: if isValidId(convId) && isValidId(memberId) && isVerifiedUser()
+        allow delete: if isValidId(convId) && isValidId(memberId) && isSignedIn()
           && (isOwner(memberId) || isConvAdmin(convId) || isAdmin());
       }
 
       match /messages/{messageId} {
         allow get: if isValidId(convId) && isValidId(messageId) && isSignedIn() && (isConvMember(convId) || isAdmin());
         allow list: if isValidId(convId) && isSignedIn() && (isConvMember(convId) || isAdmin());
-        allow create: if isValidId(convId) && isValidId(messageId) && isVerifiedUser()
+        allow create: if isValidId(convId) && isValidId(messageId) && isSignedIn()
           && isValidMessage(incoming())
           && incoming().id == messageId
           && incoming().conversationId == convId
@@ -483,7 +483,7 @@ service cloud.firestore {
           && isConvMember(convId);
         allow update: if isValidId(convId) && isValidId(messageId) && isValidMessage(incoming()) && (
           isAdmin() || (
-            isVerifiedUser() && isConvMember(convId)
+            isSignedIn() && isConvMember(convId)
             && incoming().id == existing().id
             && incoming().conversationId == existing().conversationId
             && incoming().senderId == existing().senderId
@@ -495,7 +495,7 @@ service cloud.firestore {
             )
           )
         );
-        allow delete: if isValidId(convId) && isValidId(messageId) && isVerifiedUser()
+        allow delete: if isValidId(convId) && isValidId(messageId) && isSignedIn()
           && (existing().senderId == request.auth.uid || isConvAdmin(convId) || isAdmin());
       }
     }
@@ -504,20 +504,20 @@ service cloud.firestore {
     match /statuses/{statusId} {
       allow get: if isValidId(statusId) && isSignedIn();
       allow list: if isSignedIn() && resource.data.expiresAt is timestamp;
-      allow create: if isValidId(statusId) && isVerifiedUser()
+      allow create: if isValidId(statusId) && isSignedIn()
         && isValidStatus(incoming())
         && incoming().id == statusId
         && incoming().userId == request.auth.uid
         && incoming().createdAt == request.time;
       allow update: if false;
-      allow delete: if isValidId(statusId) && isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(statusId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
     }
 
     // ---------------- POSTS, COMMENTS & LIKES ----------------
     match /posts/{postId} {
       allow get: if isValidId(postId) && isSignedIn();
       allow list: if isSignedIn() && resource.data.createdAt is timestamp;
-      allow create: if isValidId(postId) && isVerifiedUser()
+      allow create: if isValidId(postId) && isSignedIn()
         && isValidPost(incoming())
         && incoming().id == postId
         && incoming().userId == request.auth.uid
@@ -527,7 +527,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isValidId(postId) && isValidPost(incoming()) && (
         isAdmin() || (
-          isVerifiedUser()
+          isSignedIn()
           && incoming().id == existing().id
           && incoming().userId == existing().userId
           && incoming().createdAt == existing().createdAt
@@ -548,12 +548,12 @@ service cloud.firestore {
           )
         )
       );
-      allow delete: if isValidId(postId) && isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(postId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
 
       match /comments/{commentId} {
         allow get: if isValidId(postId) && isValidId(commentId) && isSignedIn();
         allow list: if isValidId(postId) && isSignedIn() && resource.data.postId == postId;
-        allow create: if isValidId(postId) && isValidId(commentId) && isVerifiedUser()
+        allow create: if isValidId(postId) && isValidId(commentId) && isSignedIn()
           && isValidComment(incoming())
           && incoming().id == commentId
           && incoming().postId == postId
@@ -561,21 +561,21 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/posts/$(postId));
         allow update: if false;
-        allow delete: if isValidId(postId) && isValidId(commentId) && isVerifiedUser()
+        allow delete: if isValidId(postId) && isValidId(commentId) && isSignedIn()
           && (existing().userId == request.auth.uid || isAdmin());
       }
 
       match /likes/{likeUserId} {
         allow get: if isValidId(postId) && isValidId(likeUserId) && isSignedIn();
         allow list: if isValidId(postId) && isSignedIn() && resource.data.userId is string;
-        allow create: if isValidId(postId) && isValidId(likeUserId) && isVerifiedUser()
+        allow create: if isValidId(postId) && isValidId(likeUserId) && isSignedIn()
           && isOwner(likeUserId)
           && isValidPostLike(incoming())
           && incoming().userId == request.auth.uid
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/posts/$(postId));
         allow update: if false;
-        allow delete: if isValidId(postId) && isValidId(likeUserId) && isVerifiedUser() && (isOwner(likeUserId) || isAdmin());
+        allow delete: if isValidId(postId) && isValidId(likeUserId) && isSignedIn() && (isOwner(likeUserId) || isAdmin());
       }
     }
 
@@ -583,7 +583,7 @@ service cloud.firestore {
     match /notifications/{notificationId} {
       allow get: if isValidId(notificationId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isValidId(notificationId) && isVerifiedUser()
+      allow create: if isValidId(notificationId) && isSignedIn()
         && isValidNotification(incoming())
         && incoming().id == notificationId
         && incoming().actorId == request.auth.uid
@@ -591,14 +591,14 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if isValidId(notificationId) && isValidNotification(incoming()) && (
         isAdmin() || (
-          isVerifiedUser() && existing().userId == request.auth.uid
+          isSignedIn() && existing().userId == request.auth.uid
           && incoming().id == existing().id
           && incoming().userId == existing().userId
           && incoming().createdAt == existing().createdAt
           && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
         )
       );
-      allow delete: if isValidId(notificationId) && isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(notificationId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
     }
 
     // ---------------- FRIEND REQUESTS ----------------
@@ -607,7 +607,7 @@ service cloud.firestore {
         && (existing().senderId == request.auth.uid || existing().recipientId == request.auth.uid || isAdmin());
       allow list: if isSignedIn()
         && (resource.data.senderId == request.auth.uid || resource.data.recipientId == request.auth.uid || isAdmin());
-      allow create: if isValidId(requestId) && isVerifiedUser()
+      allow create: if isValidId(requestId) && isSignedIn()
         && isValidFriendRequest(incoming())
         && incoming().id == requestId
         && incoming().senderId == request.auth.uid
@@ -617,7 +617,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isValidId(requestId) && isValidFriendRequest(incoming()) && (
         isAdmin() || (
-          isVerifiedUser() && existing().status == 'pending'
+          isSignedIn() && existing().status == 'pending'
           && existing().recipientId == request.auth.uid
           && incoming().id == existing().id
           && incoming().senderId == existing().senderId
@@ -628,7 +628,7 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
         )
       );
-      allow delete: if isValidId(requestId) && isVerifiedUser()
+      allow delete: if isValidId(requestId) && isSignedIn()
         && (existing().senderId == request.auth.uid || existing().recipientId == request.auth.uid || isAdmin());
     }
 
@@ -638,7 +638,7 @@ service cloud.firestore {
         && (existing().senderId == request.auth.uid || existing().recipientId == request.auth.uid || isAdmin());
       allow list: if isSignedIn()
         && (resource.data.senderId == request.auth.uid || resource.data.recipientId == request.auth.uid || isAdmin());
-      allow create: if isValidId(requestId) && isVerifiedUser()
+      allow create: if isValidId(requestId) && isSignedIn()
         && isValidMessageRequest(incoming())
         && incoming().id == requestId
         && incoming().senderId == request.auth.uid
@@ -648,7 +648,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isValidId(requestId) && isValidMessageRequest(incoming()) && (
         isAdmin() || (
-          isVerifiedUser() && existing().status == 'pending'
+          isSignedIn() && existing().status == 'pending'
           && existing().recipientId == request.auth.uid
           && incoming().id == existing().id
           && incoming().senderId == existing().senderId
@@ -659,7 +659,7 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'conversationId', 'updatedAt'])
         )
       );
-      allow delete: if isValidId(requestId) && isVerifiedUser()
+      allow delete: if isValidId(requestId) && isSignedIn()
         && (existing().senderId == request.auth.uid || existing().recipientId == request.auth.uid || isAdmin());
     }
 
@@ -667,7 +667,7 @@ service cloud.firestore {
     match /chat_folders/{folderId} {
       allow get: if isValidId(folderId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isValidId(folderId) && isVerifiedUser()
+      allow create: if isValidId(folderId) && isSignedIn()
         && isValidChatFolder(incoming())
         && incoming().id == folderId
         && incoming().userId == request.auth.uid
@@ -675,7 +675,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isValidId(folderId) && isValidChatFolder(incoming()) && (
         isAdmin() || (
-          isVerifiedUser() && existing().userId == request.auth.uid
+          isSignedIn() && existing().userId == request.auth.uid
           && incoming().id == existing().id
           && incoming().userId == existing().userId
           && incoming().createdAt == existing().createdAt
@@ -683,14 +683,14 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'conversationIds', 'sortOrder', 'updatedAt'])
         )
       );
-      allow delete: if isValidId(folderId) && isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(folderId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
     }
 
     // ---------------- MESSAGE REMINDERS (OWNER ONLY) ----------------
     match /message_reminders/{reminderId} {
       allow get: if isValidId(reminderId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isValidId(reminderId) && isVerifiedUser()
+      allow create: if isValidId(reminderId) && isSignedIn()
         && isValidMessageReminder(incoming())
         && incoming().id == reminderId
         && incoming().userId == request.auth.uid
@@ -699,7 +699,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isValidId(reminderId) && isValidMessageReminder(incoming()) && (
         isAdmin() || (
-          isVerifiedUser() && existing().userId == request.auth.uid
+          isSignedIn() && existing().userId == request.auth.uid
           && incoming().id == existing().id
           && incoming().userId == existing().userId
           && incoming().createdAt == existing().createdAt
@@ -707,14 +707,14 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['remindAt', 'note', 'delivered', 'updatedAt'])
         )
       );
-      allow delete: if isValidId(reminderId) && isVerifiedUser() && (existing().userId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(reminderId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
     }
 
     // ---------------- SUPPORT TICKETS ----------------
     match /support_tickets/{ticketId} {
       allow get: if isValidId(ticketId) && isSignedIn() && (existing().reporterId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.reporterId == request.auth.uid || isAdmin());
-      allow create: if isValidId(ticketId) && isVerifiedUser()
+      allow create: if isValidId(ticketId) && isSignedIn()
         && isValidSupportTicket(incoming())
         && incoming().id == ticketId
         && incoming().reporterId == request.auth.uid
@@ -723,7 +723,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isValidId(ticketId) && isValidSupportTicket(incoming()) && (
         isAdmin() || (
-          isVerifiedUser() && existing().reporterId == request.auth.uid
+          isSignedIn() && existing().reporterId == request.auth.uid
           && existing().status in ['open', 'investigating']
           && incoming().id == existing().id
           && incoming().reporterId == existing().reporterId
@@ -742,7 +742,7 @@ service cloud.firestore {
         && (request.auth.uid in existing().participantIds || isAdmin());
       allow list: if isSignedIn()
         && (request.auth.uid in resource.data.participantIds || isAdmin());
-      allow create: if isValidId(callId) && isVerifiedUser()
+      allow create: if isValidId(callId) && isSignedIn()
         && isValidCallSession(incoming())
         && incoming().id == callId
         && incoming().initiatorId == request.auth.uid
@@ -752,7 +752,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isValidId(callId) && isValidCallSession(incoming()) && (
         isAdmin() || (
-          isVerifiedUser()
+          isSignedIn()
           && request.auth.uid in existing().participantIds
           && existing().state in ['ringing', 'accepted']
           && incoming().id == existing().id

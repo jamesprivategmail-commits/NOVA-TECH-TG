@@ -31,7 +31,7 @@ try {
   fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
   db = new DatabaseSync(DB_PATH);
 } catch (err) {
-  console.warn('Falling back to in-memory SQLite database:', err.message);
+  console.error('CRITICAL: SQLite file database unavailable, falling back to in-memory database:', err.message);
   activeDbPath = ':memory:';
   db = new DatabaseSync(':memory:');
 }
@@ -392,6 +392,13 @@ function syncConversationMembers(conv) {
   }
 }
 
+function flushWalQuick() {
+  if (activeDbPath === ':memory:') return;
+  try {
+    db.exec('PRAGMA wal_checkpoint(PASSIVE);');
+  } catch { /* ignore */ }
+}
+
 function upsertUserRow(u) {
   if (!u || !u.id) return;
   stmtUpsertUser.run(
@@ -405,6 +412,7 @@ function upsertUserRow(u) {
     u.created_at || new Date().toISOString(),
     JSON.stringify(u)
   );
+  flushWalQuick();
 }
 
 function upsertConversationRow(c) {
@@ -739,6 +747,7 @@ module.exports = {
   deleteUser(id) {
     if (!id) return;
     stmtDeleteUser.run(String(id));
+    flushWalQuick();
   },
 
   getAllUsers(search = '', limitCount = 100) {

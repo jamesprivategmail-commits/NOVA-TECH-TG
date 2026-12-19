@@ -95,17 +95,21 @@ function showError(message) {
 async function onSignup(event) {
   event.preventDefault();
   showError('');
+  const btn = $('#signup-submit');
+  if (btn?.disabled) return;
   const name = els.signupName.value.trim();
   const password = els.signupPassword.value;
   if (!name) return showError('Enter a display name');
   if (password.length < 6) return showError('Password must be at least 6 characters');
 
-  const btn = $('#signup-submit');
   setBusy(btn, true, 'Creating...');
   try {
     const res = await api.signup(name, password);
-    saveToken(res.token);
+    if (!res?.token || !res?.user?.novaId) {
+      throw new ApiError('Account creation failed - please try again', 500);
+    }
     state.lastLoginAt = Date.now();
+    saveToken(res.token);
     state.me = res.user;
     saveCachedMe(res.user);
     els.revealValue.textContent = res.user.novaId;

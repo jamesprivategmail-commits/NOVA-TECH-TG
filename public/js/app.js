@@ -481,6 +481,9 @@ function wireEvents() {
   on('wallpaper:changed', () => applyActiveWallpaper());
   on('auth:signed-in', () => onSignedIn());
   on('auth:logout', () => { disconnectSocket(); logout(); });
+  on('session:recovered', (res) => {
+    if (res?.token) updateSocketToken(res.token);
+  });
   on('auth:expired', () => {
     disconnectSocket();
     closeConversation();
@@ -704,7 +707,7 @@ async function boot() {
 
 if ('serviceWorker' in navigator && !window.Capacitor?.isNativePlatform?.()) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js?v=29', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/sw.js?v=31', { updateViaCache: 'none' })
       .then((reg) => reg.update().catch(() => {}))
       .catch(() => { /* SW optional */ });
   });

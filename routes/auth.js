@@ -27,7 +27,9 @@ function sign(user) {
 }
 
 function isSecureRequest(req) {
-  return Boolean(req?.secure || req?.headers?.['x-forwarded-proto'] === 'https');
+  if (req?.secure) return true;
+  const fwd = String(req?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  return fwd === 'https';
 }
 
 function setSessionCookie(req, res, token) {
@@ -80,9 +82,11 @@ function publicUser(u, extras = {}) {
 // POST /api/auth/signup { displayName, password }
 router.post('/signup', async (req, res) => {
   try {
-    const { displayName, password } = req.body;
-    if (!displayName || !displayName.trim()) return res.status(400).json({ error: 'Display name is required' });
-    if (!password || password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    if (!displayName) return res.status(400).json({ error: 'Display name is required' });
+    if (password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
 
     const novaId = await generateNovaId();
     const hash = await bcrypt.hash(password, 10);
@@ -90,14 +94,19 @@ router.post('/signup', async (req, res) => {
 
     const user = await createUser({
       novaId,
-      displayName: displayName.trim(),
+      displayName: displayName.slice(0, 60),
       passwordHash: hash,
       avatarColor
     });
 
-    const token = sign(user);
+    const persisted = await getUserById(user.id);
+    if (!persisted) {
+      return res.status(500).json({ error: 'Could not save your account. Please try again.' });
+    }
+
+    const token = sign(persisted);
     setSessionCookie(req, res, token);
-    res.json({ token, user: publicUser(user, { friendsCount: 0 }) });
+    res.json({ token, user: publicUser(persisted, { friendsCount: 0 }) });
   } catch (err) {
     console.error('Signup error:', err);
     res.status(500).json({ error: 'Signup failed, try again' });
@@ -107,7 +116,10 @@ router.post('/signup', async (req, res) => {
 // POST /api/auth/login { novaId, password, twoFactorPin }
 router.post('/login', async (req, res) => {
   try {
-    const { novaId, password, twoFactorPin } = req.body;
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const novaId = typeof body.novaId === 'string' ? body.novaId : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    const twoFactorPin = body.twoFactorPin;
     if (!novaId || !password) return res.status(400).json({ error: 'DARK CHAT ID, name, or email and password are required' });
 
     const rawIdentifier = String(novaId).replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
@@ -164,7 +176,9 @@ router.get('/session', async (req, res) => {
   try {
     const resolved = await resolveAuthUser(req);
     if (!resolved || !resolved.user || resolved.banned) {
-      clearSessionCookie(req, res);
+      if (resolved?.banned || resolved?.invalidCookie) {
+        clearSessionCookie(req, res);
+      }
       return res.json({ authenticated: false, user: null });
     }
     const token = sign(resolved.user);

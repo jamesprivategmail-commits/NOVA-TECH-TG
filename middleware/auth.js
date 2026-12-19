@@ -28,78 +28,118 @@ function sanitizeToken(raw) {
   return trimmed;
 }
 
-function getTokenFromRequest(req) {
+function getTokenCandidates(req) {
+  const candidates = [];
+  const seen = new Set();
+  const push = (raw, source) => {
+    const tok = sanitizeToken(raw);
+    if (tok && !seen.has(tok)) {
+      seen.add(tok);
+      candidates.push({ token: tok, source });
+    }
+  };
+
   const header = req.headers.authorization || '';
   if (header.startsWith('Bearer ')) {
-    const bearer = sanitizeToken(header.slice(7));
-    if (bearer) return bearer;
+    push(header.slice(7), 'bearer');
   }
   if (req.query && typeof req.query.token === 'string') {
-    const qTok = sanitizeToken(req.query.token);
-    if (qTok) return qTok;
+    push(req.query.token, 'query');
   }
   const cookies = parseCookies(req.headers.cookie);
-  const cookieTok = sanitizeToken(cookies.dc_session);
-  if (cookieTok) {
-    return cookieTok;
+  push(cookies.dc_session, 'cookie');
+  return candidates;
+}
+
+function getTokenFromRequest(req) {
+  const candidates = getTokenCandidates(req);
+  return candidates.length ? candidates[0].token : null;
+}
+
+async function resolveAuthUser(req) {
+  const candidates = getTokenCandidates(req);
+  if (!candidates.length) return null;
+
+  let bannedResult = null;
+  let hadValidJwtWithoutUser = false;
+  let cookieHadIssue = false;
+
+  for (const { token, source } of candidates) {
+    let payload;
+    try {
+      payload = verifyJwtToken(token);
+    } catch {
+      if (source === 'cookie') cookieHadIssue = true;
+      continue;
+    }
+    const user = await getUserById(payload.id);
+    if (user && !user.is_banned) {
+      return { payload, user, banned: false, source };
+    }
+    if (user && user.is_banned) {
+      if (source === 'cookie') cookieHadIssue = true;
+      bannedResult = { payload, user, banned: true, source };
+      continue;
+    }
+    if (source === 'cookie') cookieHadIssue = true;
+    hadValidJwtWithoutUser = true;
+  }
+
+  if (bannedResult) return bannedResult;
+  if (hadValidJwtWithoutUser || cookieHadIssue) {
+    return { payload: null, user: null, banned: false, invalidCookie: cookieHadIssue };
   }
   return null;
 }
 
-async function resolveAuthUser(req) {
-  const token = getTokenFromRequest(req);
-  if (!token) return null;
-  let payload;
-  try {
-    payload = verifyJwtToken(token);
-  } catch {
-    return null;
-  }
-  const user = await getUserById(payload.id);
-  if (!user || user.is_banned) return { payload, user, banned: Boolean(user?.is_banned) };
-  return { payload, user, banned: false };
-}
-
 async function requireAuth(req, res, next) {
-  const header = req.headers.authorization || '';
-  const bearer = header.startsWith('Bearer ') ? sanitizeToken(header.slice(7)) : null;
-  const cookies = parseCookies(req.headers.cookie);
-  const cookieTok = sanitizeToken(cookies.dc_session);
-  const candidates = [];
-  if (bearer) candidates.push(bearer);
-  if (cookieTok && cookieTok !== bearer) candidates.push(cookieTok);
-
+  const candidates = getTokenCandidates(req);
   if (!candidates.length) return res.status(401).json({ error: 'Not authenticated' });
 
   let payload = null;
-  for (const cand of candidates) {
+  let user = null;
+  let bannedUser = null;
+  let lookupFailed = false;
+
+  for (const { token } of candidates) {
+    let decoded;
     try {
-      payload = verifyJwtToken(cand);
-      break;
+      decoded = verifyJwtToken(token);
     } catch {
-      payload = null;
+      continue;
+    }
+    try {
+      // Banned or deleted accounts lose access immediately
+      const found = await getUserById(decoded.id);
+      if (found && !found.is_banned) {
+        payload = decoded;
+        user = found;
+        break;
+      }
+      if (found && found.is_banned) {
+        bannedUser = found;
+        continue;
+      }
+      if (!payload) payload = decoded;
+    } catch (err) {
+      console.error('Auth user lookup error:', err);
+      lookupFailed = true;
     }
   }
-  if (!payload) {
-    return res.status(401).json({ error: 'Please log in to continue' });
-  }
 
-  let user;
-  try {
-    // Banned or deleted accounts lose access immediately
-    user = await getUserById(payload.id);
-  } catch (err) {
-    console.error('Auth user lookup error:', err);
+  if (lookupFailed && !user) {
     return res.status(500).json({ error: 'Authentication check failed, please retry' });
   }
-
   if (!user) {
+    if (bannedUser) {
+      return res.status(403).json({
+        error: bannedUser.ban_reason ? `Account banned: ${bannedUser.ban_reason}` : 'Your account has been banned.'
+      });
+    }
+    if (!payload) {
+      return res.status(401).json({ error: 'Please log in to continue' });
+    }
     return res.status(401).json({ error: 'Account not found' });
-  }
-  if (user.is_banned) {
-    return res.status(403).json({
-      error: user.ban_reason ? `Account banned: ${user.ban_reason}` : 'Your account has been banned.'
-    });
   }
 
   req.user = payload; // { id, novaId, displayName }

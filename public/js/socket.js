@@ -55,6 +55,9 @@ export function connectSocket() {
           } else if (res.token) {
             saveToken(res.token);
             updateSocketToken(res.token);
+            if (socket && !socket.connected) {
+              try { socket.connect(); } catch { /* ignore */ }
+            }
           }
         }).catch(() => { /* transient offline error */ });
       }

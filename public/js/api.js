@@ -4,7 +4,7 @@ import { localEngineRequest, isLocalSessionToken, canHandleLocalLogin } from './
 
 const FETCH_CREDENTIALS = () => (isNativeShell() ? 'same-origin' : (/^https?:\/\//i.test(BASE) ? 'include' : 'same-origin'));
 
-const DEAD_HOST_RE = /vercel\.app|ais-dev-si4qe2vjzzkc5btvtulch6|ais-(?:pre|dev)-jx2b63wizd345iali63cad/i;
+const DEAD_HOST_RE = /vercel\.app|ais-dev-si4qe2vjzzkc5btvtulch6|ais-(?:pre|dev)-jx2b63wizd345iali63cad|ais-pre-u6or3wln37lickpgx5ahmh/i;
 
 export function isNativeShell() {
   try {
@@ -128,6 +128,7 @@ async function verifyOrRecoverSession(failedEpoch) {
           saveToken(res.token);
           state.me = res.user;
           saveCachedMe(res.user);
+          emit('session:recovered', res);
         }
         return true;
       }
@@ -244,10 +245,10 @@ async function handleFailedResponse({ method = 'GET', status, data, path, auth, 
       if (recovered === true) {
         return request(path, { method, body, auth, timeout, retries, suppressExpired, _recovered: true });
       }
-      if (recovered === false && requestEpoch === state.sessionEpoch) {
+      if (recovered === false && requestEpoch === state.sessionEpoch && (!state.lastLoginAt || Date.now() - state.lastLoginAt > 8000)) {
         emit('auth:expired', {});
       }
-    } else {
+    } else if (requestEpoch === state.sessionEpoch && (!state.lastLoginAt || Date.now() - state.lastLoginAt > 8000)) {
       emit('auth:expired', {});
     }
   }

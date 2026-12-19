@@ -1,12 +1,12 @@
 {
-  "projectId": "smiling-aurora-nkpm1",
-  "appId": "1:29144179317:web:22447d9678af7f24e18e3c",
-  "apiKey": "AIzaSyDYNPvYyaOknk5wjTnlmnpOFwRxCLb2Dwc",
-  "authDomain": "smiling-aurora-nkpm1.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-novatechtg-fef617f0-c474-4a31-b013-98a65533228d",
-  "storageBucket": "smiling-aurora-nkpm1.firebasestorage.app",
-  "messagingSenderId": "29144179317",
+  "projectId": "gen-lang-client-0891910764",
+  "appId": "1:682777289702:web:7029e9bb731ef1f18dac27",
+  "apiKey": "AIzaSyAPDNpOrTD9NyDqVSfPwvOdD4DBfjITBeY",
+  "authDomain": "gen-lang-client-0891910764.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-novatechtg-b9aece29-cf25-406e-9864-b44e569f0f47",
+  "storageBucket": "gen-lang-client-0891910764.firebasestorage.app",
+  "messagingSenderId": "682777289702",
   "measurementId": "",
-  "oAuthClientId": "29144179317-uhueqgejnn5lh70qkapgtrgtp7g9usmn.apps.googleusercontent.com",
+  "oAuthClientId": "682777289702-8tkl4nctnmk260tqt9vat17vcjssjv3l.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }

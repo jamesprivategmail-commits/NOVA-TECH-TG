@@ -1,6 +1,7 @@
 // api.js - typed fetch wrapper over /api with JWT, local device DB fallback for APK, and error normalisation
 import { state, saveToken, saveCachedMe, emit } from './state.js';
 import { localEngineRequest, isLocalSessionToken, canHandleLocalLogin } from './localEngine.js';
+import { firebaseApi, isFirebaseSessionActive } from './firebaseEngine.js';
 
 const FETCH_CREDENTIALS = () => (isNativeShell() ? 'same-origin' : (/^https?:\/\//i.test(BASE) ? 'include' : 'same-origin'));
 
@@ -436,33 +437,41 @@ export async function probeServerHealth(targetUrl) {
   }
 }
 
+function fbWrap(fn, fallback) {
+  return (...args) => (isFirebaseSessionActive() ? fn(...args) : fallback(...args));
+}
+
+function fbSafe(value) {
+  return () => Promise.resolve(value);
+}
+
 export const api = {
   health: () => request('/health', { auth: false }),
 
   // auth
   signup: (displayName, password) => request('/auth/signup', { method: 'POST', body: { displayName, password }, auth: false, timeout: 20000 }),
   login: (novaId, password, twoFactorPin = null) => request('/auth/login', { method: 'POST', body: { novaId, password, twoFactorPin }, auth: false, timeout: 20000 }),
-  logout: () => request('/auth/logout', { method: 'POST', body: {}, suppressExpired: true }),
-  session: (opts = {}) => request('/auth/session', { auth: true, suppressExpired: true, ...opts }),
-  me: (opts = {}) => request('/auth/me', opts),
-  updateMe: (payload) => request('/auth/me', { method: 'PUT', body: payload }),
-  lookup: (novaId) => request(`/auth/lookup/${encodeURIComponent(novaId)}`),
+  logout: fbWrap(fbSafe({ ok: true }), () => request('/auth/logout', { method: 'POST', body: {}, suppressExpired: true })),
+  session: fbWrap(firebaseApi.session, (opts = {}) => request('/auth/session', { auth: true, suppressExpired: true, ...opts })),
+  me: fbWrap(firebaseApi.me, (opts = {}) => request('/auth/me', opts)),
+  updateMe: fbWrap(firebaseApi.updateMe, (payload) => request('/auth/me', { method: 'PUT', body: payload })),
+  lookup: fbWrap(firebaseApi.lookup, (novaId) => request(`/auth/lookup/${encodeURIComponent(novaId)}`)),
 
   // conversations
-  conversations: () => request('/conversations'),
-  createDm: (novaId) => request('/conversations/dm', { method: 'POST', body: { novaId } }),
-  createGroup: (nameOrPayload, memberNovaIds) => {
+  conversations: fbWrap(firebaseApi.conversations, () => request('/conversations')),
+  createDm: fbWrap(firebaseApi.createDm, (novaId) => request('/conversations/dm', { method: 'POST', body: { novaId } })),
+  createGroup: fbWrap(firebaseApi.createGroup, (nameOrPayload, memberNovaIds) => {
     const body = typeof nameOrPayload === 'object' && nameOrPayload !== null
       ? nameOrPayload
       : { name: nameOrPayload, memberNovaIds };
     return request('/conversations/group', { method: 'POST', body });
-  },
-  createChannel: (name) => request('/conversations/channel', { method: 'POST', body: { name } }),
+  }),
+  createChannel: fbWrap(firebaseApi.createChannel, (name) => request('/conversations/channel', { method: 'POST', body: { name } })),
   createCommunity: (name, description) => request('/conversations/community', { method: 'POST', body: { name, description } }),
   exportConversation: (id) => `${apiOrigin()}/api/conversations/${encodeURIComponent(id)}/export`,
   setDisappearing: (id, seconds) => request(`/conversations/${encodeURIComponent(id)}/disappearing`, { method: 'POST', body: { seconds } }),
   joinConversation: (inviteCode) => request('/conversations/join', { method: 'POST', body: { inviteCode } }),
-  members: (id) => request(`/conversations/${encodeURIComponent(id)}/members`),
+  members: fbWrap(firebaseApi.members, (id) => request(`/conversations/${encodeURIComponent(id)}/members`)),
   addMember: (id, novaId) => request(`/conversations/${encodeURIComponent(id)}/members`, { method: 'POST', body: { novaId } }),
   addMembers: (id, novaIds) => request(`/conversations/${encodeURIComponent(id)}/members`, { method: 'POST', body: { novaIds } }),
   updateMemberRole: (id, userId, role) => request(`/conversations/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}/role`, { method: 'PATCH', body: { role } }),
@@ -471,49 +480,49 @@ export const api = {
   transferOwnership: (id, userId) => request(`/conversations/${encodeURIComponent(id)}/ownership`, { method: 'POST', body: { userId } }),
   updateConversation: (id, patch) => request(`/conversations/${encodeURIComponent(id)}`, { method: 'PUT', body: patch }),
   deleteConversation: (id) => request(`/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  messages: (id, before) => request(`/conversations/${encodeURIComponent(id)}/messages${before ? `?before=${encodeURIComponent(before)}` : ''}`),
-  sendMessage: (id, payload) => request(`/conversations/${encodeURIComponent(id)}/messages`, { method: 'POST', body: payload }),
+  messages: fbWrap(firebaseApi.messages, (id, before) => request(`/conversations/${encodeURIComponent(id)}/messages${before ? `?before=${encodeURIComponent(before)}` : ''}`)),
+  sendMessage: fbWrap(firebaseApi.sendMessage, (id, payload) => request(`/conversations/${encodeURIComponent(id)}/messages`, { method: 'POST', body: payload })),
   consumeViewOnce: (id, messageId) => request(`/conversations/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}/consume-view-once`, { method: 'POST', body: {} }),
   forwardMessage: (id, messageId, targetConversationIds) => request(`/conversations/${encodeURIComponent(id)}/forward`, { method: 'POST', body: { messageId, targetConversationIds } }),
-  markConversationRead: (id) => request(`/conversations/${encodeURIComponent(id)}/read`, { method: 'POST', body: {} }),
-  markConversationUnread: (id) => request(`/conversations/${encodeURIComponent(id)}/unread`, { method: 'POST', body: {} }),
-  searchGlobal: (q, filter = 'all') => request(`/conversations/search?q=${encodeURIComponent(q || '')}&filter=${encodeURIComponent(filter || 'all')}`),
-  searchMessages: (id, q, filter = 'all') => request(`/conversations/${encodeURIComponent(id)}/search?q=${encodeURIComponent(q || '')}&filter=${encodeURIComponent(filter || 'all')}`),
-  editMessage: (id, messageId, content) => request(`/conversations/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}`, { method: 'PATCH', body: { content } }),
-  deleteMessage: (id, messageId, scope) => request(`/conversations/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}`, { method: 'DELETE', body: { scope } }),
+  markConversationRead: fbWrap(firebaseApi.markConversationRead, (id) => request(`/conversations/${encodeURIComponent(id)}/read`, { method: 'POST', body: {} })),
+  markConversationUnread: fbWrap(firebaseApi.markConversationUnread, (id) => request(`/conversations/${encodeURIComponent(id)}/unread`, { method: 'POST', body: {} })),
+  searchGlobal: fbWrap(fbSafe({ conversations: [], messages: [] }), (q, filter = 'all') => request(`/conversations/search?q=${encodeURIComponent(q || '')}&filter=${encodeURIComponent(filter || 'all')}`)),
+  searchMessages: fbWrap(fbSafe({ messages: [] }), (id, q, filter = 'all') => request(`/conversations/${encodeURIComponent(id)}/search?q=${encodeURIComponent(q || '')}&filter=${encodeURIComponent(filter || 'all')}`)),
+  editMessage: fbWrap(firebaseApi.editMessage, (id, messageId, content) => request(`/conversations/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}`, { method: 'PATCH', body: { content } })),
+  deleteMessage: fbWrap(firebaseApi.deleteMessage, (id, messageId, scope) => request(`/conversations/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}`, { method: 'DELETE', body: { scope } })),
   react: (id, messageId, reaction) => request(`/conversations/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}/reactions`, { method: 'POST', body: { reaction } }),
   saveMessage: (id, messageId) => request(`/conversations/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}/save`, { method: 'POST', body: {} }),
   pinMessage: (id, messageId) => request(`/conversations/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}/pin`, { method: 'POST', body: {} }),
 
   // status
-  createStatus: (payload) => request('/status', { method: 'POST', body: payload }),
-  statusFeed: () => request('/status/feed'),
-  viewStatus: (id) => request(`/status/${encodeURIComponent(id)}/view`, { method: 'POST', body: {} }),
-  deleteStatus: (id) => request(`/status/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  createStatus: fbWrap(firebaseApi.createStatus, (payload) => request('/status', { method: 'POST', body: payload })),
+  statusFeed: fbWrap(firebaseApi.statusFeed, () => request('/status/feed')),
+  viewStatus: fbWrap(fbSafe({ ok: true }), (id) => request(`/status/${encodeURIComponent(id)}/view`, { method: 'POST', body: {} })),
+  deleteStatus: fbWrap(firebaseApi.deleteStatus, (id) => request(`/status/${encodeURIComponent(id)}`, { method: 'DELETE' })),
 
   // posts
-  posts: (feed) => request(`/posts${feed ? `?feed=${encodeURIComponent(feed)}` : ''}`),
+  posts: fbWrap(firebaseApi.posts, (feed) => request(`/posts${feed ? `?feed=${encodeURIComponent(feed)}` : ''}`)),
   postDetails: (id) => request(`/posts/${encodeURIComponent(id)}`),
-  createPost: (payload) => request('/posts', { method: 'POST', body: payload }),
-  deletePost: (id) => request(`/posts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  likePost: (id) => request(`/posts/${encodeURIComponent(id)}/like`, { method: 'POST', body: {} }),
+  createPost: fbWrap(firebaseApi.createPost, (payload) => request('/posts', { method: 'POST', body: payload })),
+  deletePost: fbWrap(firebaseApi.deletePost, (id) => request(`/posts/${encodeURIComponent(id)}`, { method: 'DELETE' })),
+  likePost: fbWrap(firebaseApi.likePost, (id) => request(`/posts/${encodeURIComponent(id)}/like`, { method: 'POST', body: {} })),
   repostPost: (id) => request(`/posts/${encodeURIComponent(id)}/repost`, { method: 'POST', body: {} }),
   bookmarkPost: (id) => request(`/posts/${encodeURIComponent(id)}/bookmark`, { method: 'POST', body: {} }),
-  comments: (id) => request(`/posts/${encodeURIComponent(id)}/comments`),
-  addComment: (id, content) => request(`/posts/${encodeURIComponent(id)}/comments`, { method: 'POST', body: { content } }),
+  comments: fbWrap(firebaseApi.comments, (id) => request(`/posts/${encodeURIComponent(id)}/comments`)),
+  addComment: fbWrap(firebaseApi.addComment, (id, content) => request(`/posts/${encodeURIComponent(id)}/comments`, { method: 'POST', body: { content } })),
 
   // notifications
-  notifications: () => request('/notifications'),
-  unreadCount: () => request('/notifications/unread-count'),
-  markRead: (id) => request('/notifications/read', { method: 'POST', body: id ? { id } : {} }),
+  notifications: fbWrap(firebaseApi.notifications, () => request('/notifications')),
+  unreadCount: fbWrap(firebaseApi.unreadCount, () => request('/notifications/unread-count')),
+  markRead: fbWrap(firebaseApi.markRead, (id) => request('/notifications/read', { method: 'POST', body: id ? { id } : {} })),
 
-  reactStatus: (id, emoji) => request(`/status/${encodeURIComponent(id)}/react`, { method: 'POST', body: { emoji } }),
+  reactStatus: fbWrap(fbSafe({ ok: true }), (id, emoji) => request(`/status/${encodeURIComponent(id)}/react`, { method: 'POST', body: { emoji } })),
 
   // profile
-  profileSettings: () => request('/profile/settings'),
-  updateProfileSettings: (patch) => request('/profile/settings', { method: 'PUT', body: patch }),
-  userProfile: (id) => request(`/profile/user/${encodeURIComponent(id)}`),
-  followUser: (userId) => request(`/profile/follow/${encodeURIComponent(userId)}`, { method: 'POST', body: {} }),
+  profileSettings: fbWrap(firebaseApi.profileSettings, () => request('/profile/settings')),
+  updateProfileSettings: fbWrap(firebaseApi.updateProfileSettings, (patch) => request('/profile/settings', { method: 'PUT', body: patch })),
+  userProfile: fbWrap(firebaseApi.userProfile, (id) => request(`/profile/user/${encodeURIComponent(id)}`)),
+  followUser: fbWrap(fbSafe({ ok: true }), (userId) => request(`/profile/follow/${encodeURIComponent(userId)}`, { method: 'POST', body: {} })),
   changePassword: (currentPassword, newPassword) => request('/profile/change-password', { method: 'POST', body: { currentPassword, newPassword } }),
   deleteAccount: (password) => request('/profile/delete-account', { method: 'POST', body: { password } }),
   toggleStar: (messageId) => request(`/profile/starred/${encodeURIComponent(messageId)}`, { method: 'POST' }),
@@ -522,25 +531,25 @@ export const api = {
     method: 'POST',
     body: typeof novaIdOrPayload === 'object' && novaIdOrPayload !== null ? novaIdOrPayload : { novaId: novaIdOrPayload }
   }),
-  stickerPacks: () => request('/profile/stickers'),
+  stickerPacks: fbWrap(fbSafe({ packs: [] }), () => request('/profile/stickers')),
   addSticker: (payload) => request('/profile/stickers', { method: 'POST', body: payload }),
   unblock: (userId) => request('/profile/unblock', { method: 'POST', body: { userId } }),
 
   // friends & friend requests
-  friends: () => request('/friends'),
-  sendFriendRequest: (payload) => request('/friends/request', {
+  friends: fbWrap(firebaseApi.friends, () => request('/friends')),
+  sendFriendRequest: fbWrap(firebaseApi.sendFriendRequest, (payload) => request('/friends/request', {
     method: 'POST',
     body: typeof payload === 'string' ? { targetUserId: payload } : payload
-  }),
-  acceptFriendRequest: (id) => request(`/friends/requests/${encodeURIComponent(id)}/accept`, { method: 'POST', body: {} }),
-  declineFriendRequest: (id) => request(`/friends/requests/${encodeURIComponent(id)}/decline`, { method: 'POST', body: {} }),
-  cancelFriendRequest: (id) => request(`/friends/requests/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: {} }),
-  deleteFriendRequest: (id) => request(`/friends/requests/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  })),
+  acceptFriendRequest: fbWrap(firebaseApi.acceptFriendRequest, (id) => request(`/friends/requests/${encodeURIComponent(id)}/accept`, { method: 'POST', body: {} })),
+  declineFriendRequest: fbWrap(firebaseApi.declineFriendRequest, (id) => request(`/friends/requests/${encodeURIComponent(id)}/decline`, { method: 'POST', body: {} })),
+  cancelFriendRequest: fbWrap(firebaseApi.deleteFriendRequest, (id) => request(`/friends/requests/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: {} })),
+  deleteFriendRequest: fbWrap(firebaseApi.deleteFriendRequest, (id) => request(`/friends/requests/${encodeURIComponent(id)}`, { method: 'DELETE' })),
   blockFriendRequest: (id) => request(`/friends/requests/${encodeURIComponent(id)}/block`, { method: 'POST', body: {} }),
   removeFriend: (userId) => request(`/friends/${encodeURIComponent(userId)}`, { method: 'DELETE' }),
 
   // message requests
-  messageRequests: () => request('/message-requests'),
+  messageRequests: fbWrap(firebaseApi.messageRequests, () => request('/message-requests')),
   sendMessageRequest: (payload) => request('/message-requests', { method: 'POST', body: payload }),
   acceptMessageRequest: (id) => request(`/message-requests/${encodeURIComponent(id)}/accept`, { method: 'POST', body: {} }),
   declineMessageRequest: (id) => request(`/message-requests/${encodeURIComponent(id)}/decline`, { method: 'POST', body: {} }),
@@ -548,45 +557,45 @@ export const api = {
   blockMessageRequest: (id) => request(`/message-requests/${encodeURIComponent(id)}/block`, { method: 'POST', body: {} }),
 
   // discover
-  discover: (search) => request(`/discover/users${search ? `?search=${encodeURIComponent(search)}` : ''}`),
-  discoverChannels: (search) => request(`/discover/channels${search ? `?search=${encodeURIComponent(search)}` : ''}`),
+  discover: fbWrap(firebaseApi.discover, (search) => request(`/discover/users${search ? `?search=${encodeURIComponent(search)}` : ''}`)),
+  discoverChannels: fbWrap(firebaseApi.discoverChannels, (search) => request(`/discover/channels${search ? `?search=${encodeURIComponent(search)}` : ''}`)),
 
   // admin
-  adminUsers: (search) => request(`/admin/users${search ? `?search=${encodeURIComponent(search)}` : ''}`),
-  adminChannels: (search) => request(`/admin/channels${search ? `?search=${encodeURIComponent(search)}` : ''}`),
+  adminUsers: fbWrap(firebaseApi.adminUsers, (search) => request(`/admin/users${search ? `?search=${encodeURIComponent(search)}` : ''}`)),
+  adminChannels: fbWrap(firebaseApi.discoverChannels, (search) => request(`/admin/channels${search ? `?search=${encodeURIComponent(search)}` : ''}`)),
   adminVerifyChannel: (id) => request(`/admin/channels/${encodeURIComponent(id)}/verify`, { method: 'POST', body: {} }),
   adminUnverifyChannel: (id) => request(`/admin/channels/${encodeURIComponent(id)}/unverify`, { method: 'POST', body: {} }),
-  adminBan: (id, reason) => request(`/admin/users/${encodeURIComponent(id)}/ban`, { method: 'POST', body: { reason } }),
-  adminUnban: (id) => request(`/admin/users/${encodeURIComponent(id)}/unban`, { method: 'POST', body: {} }),
-  adminVerify: (id) => request(`/admin/users/${encodeURIComponent(id)}/verify`, { method: 'POST', body: {} }),
-  adminUnverify: (id) => request(`/admin/users/${encodeURIComponent(id)}/unverify`, { method: 'POST', body: {} }),
+  adminBan: fbWrap(firebaseApi.adminBan, (id, reason) => request(`/admin/users/${encodeURIComponent(id)}/ban`, { method: 'POST', body: { reason } })),
+  adminUnban: fbWrap(firebaseApi.adminUnban, (id) => request(`/admin/users/${encodeURIComponent(id)}/unban`, { method: 'POST', body: {} })),
+  adminVerify: fbWrap(firebaseApi.adminVerify, (id) => request(`/admin/users/${encodeURIComponent(id)}/verify`, { method: 'POST', body: {} })),
+  adminUnverify: fbWrap(firebaseApi.adminUnverify, (id) => request(`/admin/users/${encodeURIComponent(id)}/unverify`, { method: 'POST', body: {} })),
   adminDelete: (id) => request(`/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   // calls
-  iceServers: () => request('/calls/ice-servers'),
-  allCallHistory: () => request('/calls/history'),
-  callHistory: (conversationId) => request(`/calls/history/${encodeURIComponent(conversationId)}`),
-  activeCall: (conversationId) => request(`/calls/active/${encodeURIComponent(conversationId)}`),
+  iceServers: fbWrap(fbSafe({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }), () => request('/calls/ice-servers')),
+  allCallHistory: fbWrap(firebaseApi.allCallHistory, () => request('/calls/history')),
+  callHistory: fbWrap(fbSafe({ calls: [] }), (conversationId) => request(`/calls/history/${encodeURIComponent(conversationId)}`)),
+  activeCall: fbWrap(fbSafe({ active: false }), (conversationId) => request(`/calls/active/${encodeURIComponent(conversationId)}`)),
   startCall: (conversationId, kind) => request('/calls', { method: 'POST', body: { conversationId, kind } }),
   updateCall: (id, stateName) => request(`/calls/${encodeURIComponent(id)}`, { method: 'PATCH', body: { state: stateName } }),
   joinCall: (id) => request(`/calls/${encodeURIComponent(id)}/join`, { method: 'POST' }),
   leaveCall: (id) => request(`/calls/${encodeURIComponent(id)}/leave`, { method: 'POST' }),
 
   // folders
-  folders: () => request('/folders'),
-  createFolder: (name, conversationIds = []) => request('/folders', { method: 'POST', body: { name, conversationIds } }),
+  folders: fbWrap(firebaseApi.folders, () => request('/folders')),
+  createFolder: fbWrap(firebaseApi.createFolder, (name, conversationIds = []) => request('/folders', { method: 'POST', body: { name, conversationIds } })),
   updateFolder: (id, patch) => request(`/folders/${encodeURIComponent(id)}`, { method: 'PUT', body: patch }),
-  deleteFolder: (id) => request(`/folders/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  deleteFolder: fbWrap(firebaseApi.deleteFolder, (id) => request(`/folders/${encodeURIComponent(id)}`, { method: 'DELETE' })),
   reorderFolders: (order) => request('/folders/reorder', { method: 'PATCH', body: { order } }),
 
   // reminders
-  reminders: () => request('/reminders'),
+  reminders: fbWrap(firebaseApi.reminders, () => request('/reminders')),
   createReminder: (conversationId, remindAt, note = '', messageId = null) => request('/reminders', { method: 'POST', body: { conversationId, remindAt, note, messageId } }),
   deleteReminder: (id) => request(`/reminders/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   // support & reporting
-  submitSupport: (payload) => request('/support', { method: 'POST', body: payload, auth: Boolean(state.token), timeout: 20000 }),
-  mySupportTickets: () => request('/support/mine'),
+  submitSupport: fbWrap(firebaseApi.submitSupport, (payload) => request('/support', { method: 'POST', body: payload, auth: Boolean(state.token), timeout: 20000 })),
+  mySupportTickets: fbWrap(firebaseApi.mySupportTickets, () => request('/support/mine')),
   adminSupportTickets: (status = 'all', search = '') => request(`/support/admin?status=${encodeURIComponent(status)}&search=${encodeURIComponent(search)}`),
   adminUpdateSupportTicket: (id, patch) => request(`/support/admin/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch }),
 
@@ -594,7 +603,7 @@ export const api = {
   upload: (data, mimeType, filename, extra = {}) => request('/storage/upload', { method: 'POST', body: { data, mimeType, filename, ...extra }, timeout: 45000 }),
 
   // android apk / app package
-  apkStatus: () => request('/app/apk-status', { auth: false }),
+  apkStatus: () => Promise.resolve({ hasCompiledApk: false, apkDownloadUrl: null }),
   apkDownloadUrl: () => `${BASE}/app/download-apk`,
   uploadApk: (data, filename = 'DARK-CHAT-arm64.apk') => request('/app/upload-apk', { method: 'POST', body: { data, filename }, timeout: 120000 }),
   deleteUploadedApk: () => request('/app/upload-apk', { method: 'DELETE' }),

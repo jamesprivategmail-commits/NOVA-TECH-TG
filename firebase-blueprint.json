@@ -2,395 +2,325 @@
   "entities": {
     "User": {
       "title": "User",
-      "description": "User profile, credentials, and verification status",
+      "description": "Public user profile visible to authenticated users (no PII)",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique identifier for the user" },
-        "novaId": { "type": "string", "description": "User DARK CHAT phone/code ID e.g. NOVA-123456" },
-        "displayName": { "type": "string", "description": "User display name" },
-        "passwordHash": { "type": "string", "description": "Bcrypt hashed password" },
-        "avatarColor": { "type": "string", "description": "Default hex color for user avatar" },
-        "avatarUrl": { "type": "string", "description": "Firebase Storage URL for profile picture" },
-        "bio": { "type": "string", "description": "Short bio or tagline" },
-        "isVerified": { "type": "boolean", "description": "Whether the user has a verified checkmark" },
-        "isBanned": { "type": "boolean", "description": "Whether the user account is banned" },
-        "banReason": { "type": "string", "description": "Reason for banning if applicable" },
-        "email": { "type": "string", "description": "Optional user email address" },
-        "hideOnline": { "type": "boolean", "description": "Hide online presence status from others" },
-        "hideLastSeen": { "type": "boolean", "description": "Hide last seen timestamp from others" },
-        "friends": { "type": "array", "description": "Array of mutually accepted friend user IDs" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Account creation timestamp" },
-        "lastSeen": { "type": "string", "format": "date-time", "description": "Last seen active timestamp" }
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Firebase Auth UID" },
+        "novaId": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$", "description": "Public DARK CHAT handle e.g. DC-123456" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60, "description": "Display name" },
+        "avatarColor": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^#[0-9a-fA-F]{6}$", "description": "Hex color for avatar" },
+        "avatarUrl": { "type": "string", "maxLength": 1000, "description": "Profile picture URL" },
+        "bio": { "type": "string", "maxLength": 160, "description": "Short user bio" },
+        "isVerified": { "type": "boolean", "description": "Verified badge status (admin-controlled)" },
+        "isBanned": { "type": "boolean", "description": "Ban status (admin-controlled)" },
+        "hideOnline": { "type": "boolean", "description": "Hide online presence" },
+        "hideLastSeen": { "type": "boolean", "description": "Hide last seen timestamp" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Update server timestamp" },
+        "lastSeen": { "type": "string", "format": "date-time", "description": "Last active timestamp" }
       },
-      "required": ["id", "novaId", "displayName", "passwordHash", "avatarColor"]
+      "required": ["uid", "novaId", "displayName", "avatarColor", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Owner-only private user PII, email, and preferences",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Firebase Auth UID" },
+        "email": { "type": "string", "maxLength": 254, "description": "Private account email" },
+        "blockedUserIds": { "type": "array", "description": "Blocked user IDs (max 200)" },
+        "privacySettings": { "type": "object", "description": "User privacy preferences" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Update server timestamp" }
+      },
+      "required": ["uid", "updatedAt"]
+    },
+    "UserFriend": {
+      "title": "UserFriend",
+      "description": "Accepted friend edge document stored in a scalable subcollection",
+      "type": "object",
+      "properties": {
+        "friendUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$", "description": "Friend UID" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Friendship timestamp" }
+      },
+      "required": ["friendUid", "createdAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator marker document",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt"]
     },
     "Conversation": {
       "title": "Conversation",
-      "description": "Chat channel, direct message, or group chat",
+      "description": "Direct message, group, channel, or community conversation",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique conversation ID" },
-        "type": { "type": "string", "enum": ["dm", "group", "channel"], "description": "Conversation type" },
-        "name": { "type": "string", "description": "Title of the group or channel" },
-        "avatarColor": { "type": "string", "description": "Hex avatar background color" },
-        "avatarUrl": { "type": "string", "description": "Optional group or channel avatar image URL" },
-        "settings": { "type": "object", "description": "Conversation governance settings such as who_can_pin" },
-        "ownerId": { "type": "string", "description": "User ID of conversation owner" },
-        "inviteCode": { "type": "string", "description": "Unique invite code for public join" },
-        "memberIds": { "type": "array", "description": "Array of user IDs who are members" },
-        "members": { "type": "object", "description": "Map of user ID to membership role and details" },
-        "lastMessage": { "type": "string", "description": "Snippet of the most recent message" },
-        "lastMessageAt": { "type": "string", "format": "date-time", "description": "Timestamp of most recent message" },
-        "lastSenderId": { "type": "string", "description": "User ID who sent the most recent message" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["dm", "group", "channel", "community"] },
+        "name": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 300 },
+        "avatarColor": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "avatarUrl": { "type": "string", "maxLength": 1000 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "inviteCode": { "type": "string", "maxLength": 40 },
+        "memberIds": { "type": "array", "description": "Bounded member UID list (max 100) for scoped list queries" },
+        "isVerified": { "type": "boolean" },
+        "disappearingSeconds": { "type": "number" },
+        "lastMessage": { "type": "string", "maxLength": 300 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "lastSenderId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "type", "createdAt"]
+      "required": ["id", "type", "ownerId", "memberIds", "createdAt", "updatedAt"]
+    },
+    "ConversationMember": {
+      "title": "ConversationMember",
+      "description": "Membership record and role used as Master Gate for conversation subcollections",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["owner", "admin", "member"] },
+        "archived": { "type": "boolean" },
+        "markedUnread": { "type": "boolean" },
+        "lastReadAt": { "type": "string", "format": "date-time" },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "role", "joinedAt"]
     },
     "Message": {
       "title": "Message",
-      "description": "Chat message containing text, media URL from Firebase Storage, voice, or reactions",
+      "description": "Conversation message (no raw base64 blobs)",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique message ID" },
-        "conversationId": { "type": "string", "description": "ID of parent conversation" },
-        "senderId": { "type": "string", "description": "User ID of sender" },
-        "content": { "type": "string", "description": "Text body of the message" },
-        "mediaType": { "type": "string", "enum": ["image", "voice", "video", "audio", "sticker", "file", "code"], "description": "Optional media or snippet type" },
-        "mediaUrl": { "type": "string", "description": "Firebase Storage download URL" },
-        "mediaMime": { "type": "string", "description": "MIME type of uploaded media" },
-        "fileName": { "type": "string", "description": "Original filename for attached files" },
-        "fileSize": { "type": "number", "description": "Attachment file size in bytes" },
-        "codeSnippet": { "type": "object", "description": "Structured code snippet metadata (language, filename, code)" },
-        "mediaDuration": { "type": "number", "description": "Duration in seconds for voice notes" },
-        "waveform": { "type": "array", "description": "Waveform amplitude samples for voice notes" },
-        "replyToId": { "type": "string", "description": "ID of parent message if reply" },
-        "forwardedFromId": { "type": "string", "description": "ID of original message if forwarded" },
-        "forwardedFromMeta": { "type": "object", "description": "Origin conversation/sender metadata when forwarded" },
-        "viewOnce": { "type": "boolean", "description": "Whether message content expires after a single view per recipient" },
-        "viewOnceConsumedBy": { "type": "object", "description": "Map of user ID to ISO consumption timestamp" },
-        "viewOnceExpiredGlobal": { "type": "boolean", "description": "True once all recipients have consumed the view-once content" },
-        "deletedForEveryone": { "type": "boolean", "description": "Whether message was revoked for everyone" },
-        "deletedAt": { "type": "string", "format": "date-time", "description": "Timestamp of deletion" },
-        "pinnedAt": { "type": "string", "format": "date-time", "description": "Timestamp when message was pinned" },
-        "pinnedBy": { "type": "string", "description": "User ID who pinned message" },
-        "reactions": { "type": "array", "description": "Array of reaction objects" },
-        "savedBy": { "type": "array", "description": "User IDs who saved this message" },
-        "hiddenBy": { "type": "array", "description": "User IDs who hid this message for themselves" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Message creation timestamp" },
-        "editedAt": { "type": "string", "format": "date-time", "description": "Message edit timestamp" }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "maxLength": 60 },
+        "content": { "type": "string", "maxLength": 4000 },
+        "mediaType": { "type": "string", "enum": ["text", "image", "voice", "video", "audio", "sticker", "file", "code", "location", "contact"] },
+        "mediaUrl": { "type": "string", "maxLength": 1000 },
+        "mediaMime": { "type": "string", "maxLength": 120 },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "fileSize": { "type": "number" },
+        "mediaDuration": { "type": "number" },
+        "replyToId": { "type": "string", "maxLength": 128 },
+        "viewOnce": { "type": "boolean" },
+        "deletedForEveryone": { "type": "boolean" },
+        "pinnedBy": { "type": "string", "maxLength": 128 },
+        "pinnedAt": { "type": "string", "format": "date-time" },
+        "editedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "conversationId", "senderId", "createdAt"]
+      "required": ["id", "conversationId", "senderId", "createdAt", "updatedAt"]
     },
     "Status": {
       "title": "Status",
-      "description": "Ephemeral 24-hour status story update",
+      "description": "24-hour status update",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique status ID" },
-        "userId": { "type": "string", "description": "User ID who posted the status" },
-        "content": { "type": "string", "description": "Status text content" },
-        "bgColor": { "type": "string", "description": "Hex background color" },
-        "mediaUrl": { "type": "string", "description": "Optional Firebase Storage URL" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
-        "expiresAt": { "type": "string", "format": "date-time", "description": "Expiration timestamp (24h)" },
-        "viewers": { "type": "array", "description": "List of user IDs who viewed this status" }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 60 },
+        "avatarColor": { "type": "string", "maxLength": 16 },
+        "avatarUrl": { "type": "string", "maxLength": 1000 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "bgColor": { "type": "string", "maxLength": 16, "pattern": "^#[0-9a-fA-F]{6}$" },
+        "mediaUrl": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "userId", "content", "createdAt", "expiresAt"]
+      "required": ["id", "userId", "content", "bgColor", "createdAt", "expiresAt"]
     },
     "Post": {
       "title": "Post",
-      "description": "Feed post with optional photo stored in Firebase Storage and likes",
+      "description": "Updates feed post",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique post ID" },
-        "userId": { "type": "string", "description": "Author user ID" },
-        "caption": { "type": "string", "description": "Post caption or description" },
-        "imageUrl": { "type": "string", "description": "Firebase Storage image URL" },
-        "imageMime": { "type": "string", "description": "Image MIME type" },
-        "likes": { "type": "array", "description": "Array of user IDs who liked the post" },
-        "commentCount": { "type": "number", "description": "Number of comments on this post" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 60 },
+        "avatarColor": { "type": "string", "maxLength": 16 },
+        "avatarUrl": { "type": "string", "maxLength": 1000 },
+        "isVerified": { "type": "boolean" },
+        "caption": { "type": "string", "maxLength": 2000 },
+        "imageUrl": { "type": "string", "maxLength": 1000 },
+        "likeCount": { "type": "number" },
+        "commentCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "userId", "createdAt"]
+      "required": ["id", "userId", "caption", "likeCount", "commentCount", "createdAt", "updatedAt"]
     },
     "Comment": {
       "title": "Comment",
       "description": "Comment on a feed post",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique comment ID" },
-        "postId": { "type": "string", "description": "Target post ID" },
-        "userId": { "type": "string", "description": "Author user ID" },
-        "content": { "type": "string", "description": "Comment text body" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 60 },
+        "avatarColor": { "type": "string", "maxLength": 16 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "postId", "userId", "content", "createdAt"]
     },
+    "PostLike": {
+      "title": "PostLike",
+      "description": "Per-user like marker on a post",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "createdAt"]
+    },
     "Notification": {
       "title": "Notification",
-      "description": "In-app notification for incoming calls, mentions, reactions, or messages",
+      "description": "Recipient-isolated notification record",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique notification ID" },
-        "userId": { "type": "string", "description": "Recipient user ID" },
-        "actorId": { "type": "string", "description": "User ID who triggered notification" },
-        "type": { "type": "string", "description": "Notification type tag" },
-        "payload": { "type": "object", "description": "Metadata payload" },
-        "readAt": { "type": "string", "format": "date-time", "description": "Read timestamp or null" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "maxLength": 40 },
+        "title": { "type": "string", "maxLength": 120 },
+        "body": { "type": "string", "maxLength": 300 },
+        "conversationId": { "type": "string", "maxLength": 128 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "userId", "type", "createdAt"]
-    },
-    "CallSession": {
-      "title": "CallSession",
-      "description": "Voice or video call session record",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "description": "UUID of call session" },
-        "conversationId": { "type": "string", "description": "Conversation ID" },
-        "initiatorId": { "type": "string", "description": "User ID of caller" },
-        "kind": { "type": "string", "enum": ["voice", "video"], "description": "Call mode" },
-        "state": { "type": "string", "description": "ringing | accepted | declined | ended | missed" },
-        "startedAt": { "type": "string", "format": "date-time", "description": "Call initiation timestamp" },
-        "endedAt": { "type": "string", "format": "date-time", "description": "Call end timestamp" }
-      },
-      "required": ["id", "initiatorId", "kind", "state", "startedAt"]
-    },
-    "StorageFile": {
-      "title": "StorageFile",
-      "description": "Media file metadata and small payload records",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "description": "Unique file ID" },
-        "filename": { "type": "string", "description": "Original filename" },
-        "mimeType": { "type": "string", "description": "MIME type" },
-        "size": { "type": "number", "description": "Size in bytes" },
-        "userId": { "type": "string", "description": "Uploader user ID" },
-        "visibility": { "type": "string", "description": "Access level: public | friends" },
-        "resourceType": { "type": "string", "description": "Resource type tag e.g. status | message_request" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Upload timestamp" }
-      },
-      "required": ["id", "filename", "mimeType", "size", "createdAt"]
-    },
-    "StorageChunk": {
-      "title": "StorageChunk",
-      "description": "Chunked storage binary segments for videos and large media",
-      "type": "object",
-      "properties": {
-        "fileId": { "type": "string", "description": "Parent file ID" },
-        "index": { "type": "number", "description": "Chunk index sequence" },
-        "totalChunks": { "type": "number", "description": "Total number of chunks" },
-        "data": { "type": "string", "description": "Base64 data segment" }
-      },
-      "required": ["fileId", "index", "totalChunks", "data"]
+      "required": ["id", "userId", "type", "read", "createdAt"]
     },
     "FriendRequest": {
       "title": "FriendRequest",
       "description": "Friend request between two users",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique friend request ID" },
-        "sender_id": { "type": "string", "description": "Sender user ID" },
-        "recipient_id": { "type": "string", "description": "Recipient user ID" },
-        "status": { "type": "string", "enum": ["pending", "accepted", "declined"], "description": "Request status" },
-        "created_at": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
-        "updated_at": { "type": "string", "format": "date-time", "description": "Last update timestamp" }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "maxLength": 60 },
+        "recipientName": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "sender_id", "recipient_id", "status", "created_at"]
+      "required": ["id", "senderId", "recipientId", "status", "createdAt", "updatedAt"]
     },
     "MessageRequest": {
       "title": "MessageRequest",
       "description": "Message request from a non-friend user",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique message request ID" },
-        "sender_id": { "type": "string", "description": "Sender user ID" },
-        "recipient_id": { "type": "string", "description": "Recipient user ID" },
-        "status": { "type": "string", "enum": ["pending", "accepted", "declined"], "description": "Request status" },
-        "preview": { "type": "string", "description": "Message preview text" },
-        "messages": { "type": "array", "description": "Pending request messages" },
-        "conversation_id": { "type": "string", "description": "Accepted DM conversation ID if accepted" },
-        "created_at": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
-        "updated_at": { "type": "string", "format": "date-time", "description": "Last update timestamp" }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "maxLength": 60 },
+        "preview": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "conversationId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "sender_id", "recipient_id", "status", "created_at"]
-    },
-    "SupportTicket": {
-      "title": "SupportTicket",
-      "description": "Support inquiries, bug reports, security reports, and abuse/message reports",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "description": "Unique support ticket ID" },
-        "category": { "type": "string", "enum": ["contact_support", "report_user", "report_message", "report_bug", "account_security"], "description": "Ticket category" },
-        "reason": { "type": "string", "description": "Selected reason tag" },
-        "subject": { "type": "string", "description": "Ticket subject" },
-        "description": { "type": "string", "description": "Detailed report description" },
-        "status": { "type": "string", "enum": ["open", "investigating", "resolved", "dismissed"], "description": "Moderation status" },
-        "reporter_id": { "type": "string", "description": "Submitting user ID if authenticated" },
-        "reporter_username": { "type": "string", "description": "Submitting user display name or DARK CHAT ID" },
-        "reporter_email": { "type": "string", "description": "Submitting user contact email" },
-        "reported_user_id": { "type": "string", "description": "Target reported user ID" },
-        "reported_message_id": { "type": "string", "description": "Target reported message ID" },
-        "attachments": { "type": "array", "description": "Uploaded evidence screenshot URLs" },
-        "admin_notes": { "type": "string", "description": "Administrator notes on investigation" },
-        "email_sent": { "type": "boolean", "description": "Whether support email notification succeeded" },
-        "created_at": { "type": "string", "format": "date-time", "description": "Submission timestamp" },
-        "updated_at": { "type": "string", "format": "date-time", "description": "Last update timestamp" }
-      },
-      "required": ["id", "category", "description", "status", "created_at"]
+      "required": ["id", "senderId", "recipientId", "status", "createdAt", "updatedAt"]
     },
     "ChatFolder": {
       "title": "ChatFolder",
-      "description": "User-defined conversation folder",
+      "description": "Owner-isolated conversation folder",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique folder ID" },
-        "user_id": { "type": "string", "description": "Owner user ID" },
-        "name": { "type": "string", "description": "Folder display label" },
-        "conversation_ids": { "type": "array", "description": "Assigned conversation IDs" },
-        "order": { "type": "number", "description": "Sort position" },
-        "created_at": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "conversationIds": { "type": "array", "description": "Bounded folder conversation list (max 100)" },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "user_id", "name", "created_at"]
+      "required": ["id", "userId", "name", "conversationIds", "sortOrder", "createdAt", "updatedAt"]
     },
     "MessageReminder": {
       "title": "MessageReminder",
-      "description": "Scheduled reminder attached to a conversation message",
+      "description": "Owner-isolated message reminder",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique reminder ID" },
-        "user_id": { "type": "string", "description": "Owner user ID" },
-        "conversation_id": { "type": "string", "description": "Parent conversation ID" },
-        "message_id": { "type": "string", "description": "Target message ID" },
-        "remind_at": { "type": "string", "format": "date-time", "description": "Scheduled notification timestamp" },
-        "note": { "type": "string", "description": "Reminder preview text" },
-        "delivered": { "type": "boolean", "description": "Whether reminder notification was delivered" },
-        "created_at": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "messageId": { "type": "string", "maxLength": 128 },
+        "remindAt": { "type": "string", "format": "date-time" },
+        "note": { "type": "string", "maxLength": 200 },
+        "delivered": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "user_id", "conversation_id", "message_id", "remind_at", "created_at"]
+      "required": ["id", "userId", "conversationId", "remindAt", "delivered", "createdAt", "updatedAt"]
     },
-    "AiConversation": {
-      "title": "AiConversation",
-      "description": "User-isolated AI assistant conversation metadata",
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Support inquiries and abuse reports",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique AI conversation ID" },
-        "user_id": { "type": "string", "description": "Owner user ID" },
-        "title": { "type": "string", "description": "Conversation title" },
-        "model": { "type": "string", "description": "Selected Relay AI model ID" },
-        "workspace_id": { "type": "string", "description": "Linked AI workspace ID" },
-        "last_message_preview": { "type": "string", "description": "Latest message preview" },
-        "message_count": { "type": "number", "description": "Number of messages" },
-        "created_at": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
-        "updated_at": { "type": "string", "format": "date-time", "description": "Last update timestamp" }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["contact_support", "report_user", "report_message", "report_bug", "account_security"] },
+        "reason": { "type": "string", "maxLength": 100 },
+        "subject": { "type": "string", "maxLength": 150 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["open", "investigating", "resolved", "dismissed"] },
+        "reportedUserId": { "type": "string", "maxLength": 128 },
+        "reportedMessageId": { "type": "string", "maxLength": 128 },
+        "adminNotes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "user_id", "title", "model", "created_at"]
+      "required": ["id", "reporterId", "category", "description", "status", "createdAt", "updatedAt"]
     },
-    "AiMessage": {
-      "title": "AiMessage",
-      "description": "Message in a user-isolated AI conversation",
+    "CallSession": {
+      "title": "CallSession",
+      "description": "Voice or video call session record",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique message ID" },
-        "conversation_id": { "type": "string", "description": "Parent AI conversation ID" },
-        "user_id": { "type": "string", "description": "Owner user ID" },
-        "role": { "type": "string", "enum": ["user", "assistant"], "description": "Message role" },
-        "content": { "type": "string", "description": "Markdown text content" },
-        "model": { "type": "string", "description": "Model used for this message" },
-        "attachments": { "type": "array", "description": "Attached files metadata" },
-        "tool_calls": { "type": "array", "description": "Executed tool call trace" },
-        "artifacts": { "type": "array", "description": "Generated workspace files or reports" },
-        "created_at": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "initiatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetUserId": { "type": "string", "maxLength": 128 },
+        "participantIds": { "type": "array", "description": "Bounded participant UIDs (max 50)" },
+        "kind": { "type": "string", "enum": ["voice", "video"] },
+        "state": { "type": "string", "enum": ["ringing", "accepted", "declined", "ended", "missed"] },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "endedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "conversation_id", "user_id", "role", "created_at"]
-    },
-    "AiWorkspace": {
-      "title": "AiWorkspace",
-      "description": "Sandboxed project workspace owned by a single user",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "description": "Unique workspace ID" },
-        "user_id": { "type": "string", "description": "Owner user ID" },
-        "name": { "type": "string", "description": "Workspace name" },
-        "files": { "type": "object", "description": "Map of normalized relative file paths to file objects" },
-        "created_at": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
-        "updated_at": { "type": "string", "format": "date-time", "description": "Last update timestamp" }
-      },
-      "required": ["id", "user_id", "name", "created_at"]
+      "required": ["id", "conversationId", "initiatorId", "participantIds", "kind", "state", "startedAt", "updatedAt"]
     }
   },
   "firestore": {
-    "/users/{userId}": {
-      "schema": "User",
-      "description": "User profiles, identity, and account credentials"
-    },
-    "/conversations/{convId}": {
-      "schema": "Conversation",
-      "description": "Direct message, group chat, and channel conversations"
-    },
-    "/conversations/{convId}/messages/{messageId}": {
-      "schema": "Message",
-      "description": "Messages and media for a conversation"
-    },
-    "/statuses/{statusId}": {
-      "schema": "Status",
-      "description": "24-hour status stories"
-    },
-    "/posts/{postId}": {
-      "schema": "Post",
-      "description": "Public social posts and media feed"
-    },
-    "/posts/{postId}/comments/{commentId}": {
-      "schema": "Comment",
-      "description": "Comments attached to posts"
-    },
-    "/notifications/{notificationId}": {
-      "schema": "Notification",
-      "description": "User notifications"
-    },
-    "/call_sessions/{callId}": {
-      "schema": "CallSession",
-      "description": "Call session history and signaling state"
-    },
-    "/storage_files/{fileId}": {
-      "schema": "StorageFile",
-      "description": "Media file metadata and small payload records"
-    },
-    "/storage_chunks/{chunkId}": {
-      "schema": "StorageChunk",
-      "description": "Chunked storage binary segments for videos and large media"
-    },
-    "/friend_requests/{requestId}": {
-      "schema": "FriendRequest",
-      "description": "Friend requests between users"
-    },
-    "/message_requests/{requestId}": {
-      "schema": "MessageRequest",
-      "description": "Incoming and outgoing message requests from non-friends"
-    },
-    "/support_tickets/{ticketId}": {
-      "schema": "SupportTicket",
-      "description": "Support tickets, user/message reports, bug reports, and security issues"
-    },
-    "/chat_folders/{folderId}": {
-      "schema": "ChatFolder",
-      "description": "User chat folders for organizing conversations"
-    },
-    "/message_reminders/{reminderId}": {
-      "schema": "MessageReminder",
-      "description": "Scheduled per-message reminders"
-    },
-    "/ai_conversations/{convId}": {
-      "schema": "AiConversation",
-      "description": "AI assistant conversations isolated per user"
-    },
-    "/ai_conversations/{convId}/messages/{messageId}": {
-      "schema": "AiMessage",
-      "description": "Messages inside an AI assistant conversation"
-    },
-    "/ai_workspaces/{workspaceId}": {
-      "schema": "AiWorkspace",
-      "description": "Sandboxed user project workspaces for AI task execution"
-    }
+    "/users/{userId}": { "schema": "User", "description": "Public user profiles (no PII)" },
+    "/users/{userId}/private/{docId}": { "schema": "UserPrivate", "description": "Owner-only PII and preferences" },
+    "/users/{userId}/friends/{friendId}": { "schema": "UserFriend", "description": "Mutual friend references" },
+    "/admins/{userId}": { "schema": "AdminRecord", "description": "Admin role records" },
+    "/conversations/{convId}": { "schema": "Conversation", "description": "DMs, groups, channels, and communities" },
+    "/conversations/{convId}/members/{memberId}": { "schema": "ConversationMember", "description": "Master Gate membership subcollection" },
+    "/conversations/{convId}/messages/{messageId}": { "schema": "Message", "description": "Conversation messages" },
+    "/statuses/{statusId}": { "schema": "Status", "description": "24-hour status stories" },
+    "/posts/{postId}": { "schema": "Post", "description": "Social updates feed" },
+    "/posts/{postId}/comments/{commentId}": { "schema": "Comment", "description": "Comments on posts" },
+    "/posts/{postId}/likes/{likeUserId}": { "schema": "PostLike", "description": "Post likes" },
+    "/notifications/{notificationId}": { "schema": "Notification", "description": "Per-user notifications" },
+    "/friend_requests/{requestId}": { "schema": "FriendRequest", "description": "Friend requests" },
+    "/message_requests/{requestId}": { "schema": "MessageRequest", "description": "Message requests" },
+    "/chat_folders/{folderId}": { "schema": "ChatFolder", "description": "User chat folders" },
+    "/message_reminders/{reminderId}": { "schema": "MessageReminder", "description": "User message reminders" },
+    "/support_tickets/{ticketId}": { "schema": "SupportTicket", "description": "Support tickets and reports" },
+    "/call_sessions/{callId}": { "schema": "CallSession", "description": "Call history and signaling state" }
   }
 }

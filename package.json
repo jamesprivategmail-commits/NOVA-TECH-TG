@@ -34,8 +34,10 @@
     "socket.io": "^4.7.5"
   },
   "devDependencies": {
-    "@capacitor/core": "6.2.0",
+    "@capacitor/android": "6.2.0",
     "@capacitor/cli": "6.2.0",
-    "@capacitor/android": "6.2.0"
+    "@capacitor/core": "6.2.0",
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "eslint": "^10.17.0"
   }
 }

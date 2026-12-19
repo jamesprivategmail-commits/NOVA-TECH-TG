@@ -99,13 +99,47 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/app', appPackageRoutes);
 
+const fs = require('fs');
+const FIREBASE_CONFIG_PATH = path.join(__dirname, 'firebase-applet-config.json');
+
+function loadPublicFirebaseConfig() {
+  try {
+    if (!fs.existsSync(FIREBASE_CONFIG_PATH)) return null;
+    const raw = JSON.parse(fs.readFileSync(FIREBASE_CONFIG_PATH, 'utf8'));
+    if (!raw || !raw.projectId || !raw.apiKey || !raw.firestoreDatabaseId) return null;
+    return {
+      projectId: raw.projectId,
+      appId: raw.appId || '',
+      apiKey: raw.apiKey,
+      authDomain: raw.authDomain || '',
+      firestoreDatabaseId: raw.firestoreDatabaseId,
+      storageBucket: raw.storageBucket || '',
+      messagingSenderId: raw.messagingSenderId || '',
+      measurementId: raw.measurementId || '',
+      oAuthClientId: raw.oAuthClientId || ''
+    };
+  } catch (err) {
+    console.warn('Could not read firebase-applet-config.json:', err.message);
+    return null;
+  }
+}
+
+app.get('/api/firebase-config', (req, res) => {
+  const cfg = loadPublicFirebaseConfig();
+  if (!cfg) return res.status(503).json({ error: 'Firebase configuration unavailable' });
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.json(cfg);
+});
+
 app.get('/api/health', (req, res) => {
+  const cfg = loadPublicFirebaseConfig();
   res.json({
     ok: true,
     name: 'DARK CHAT',
-    backend: 'sqlite-local',
-    sqliteActive: true,
-    persistenceMode: process.env.SQLITE_DB_PATH ? 'sqlite-volume' : 'sqlite-local'
+    backend: cfg ? 'firebase-firestore' : 'sqlite-local',
+    firebaseConfigured: Boolean(cfg),
+    firebaseProjectId: cfg?.projectId || null,
+    sqliteActive: true
   });
 });
 

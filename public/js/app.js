@@ -22,6 +22,7 @@ import { initViewport } from './viewport.js';
 import { applyActiveWallpaper } from './wallpaper.js';
 import { openSupportHub } from './support.js';
 import { initAi, openAiChatPane, closeAiChat, isAiChatOpen, preloadAiSummary } from './ai.js';
+import { waitForInitialAuth, isFirebaseSessionActive } from './firebaseEngine.js';
 
 const SCREENS = {
   chats: '#screen-chats',
@@ -351,7 +352,7 @@ async function onSignedIn({ keepTab = false } = {}) {
     loadMessageRequests(),
     loadProfileSettings().then(() => applyActiveWallpaper()),
     refreshUnread(),
-    preloadAiSummary()
+    ...(isFirebaseSessionActive() ? [] : [preloadAiSummary()])
   ]);
   applyActiveWallpaper();
 }
@@ -485,6 +486,7 @@ function wireEvents() {
     if (res?.token) updateSocketToken(res.token);
   });
   on('auth:expired', () => {
+    if (isFirebaseSessionActive()) return;
     disconnectSocket();
     closeConversation();
     forceLogout();
@@ -623,91 +625,26 @@ async function boot() {
   wireEvents();
   initAuth();
 
-  const token = loadToken();
-  const bootEpoch = state.sessionEpoch;
-  const hadCachedMe = Boolean(state.me);
-
-  if (!token) {
-    // Check if an HttpOnly dc_session cookie can restore the session automatically
-    if (state.online) {
-      try {
-        const res = await api.session({ retries: 0, timeout: 4000 });
-        if (state.sessionEpoch !== bootEpoch) return;
-        if (res?.authenticated && res?.token && res?.user) {
-          saveToken(res.token);
-          state.me = res.user;
-          saveCachedMe(res.user);
-          await onSignedIn();
-          return;
-        }
-      } catch { /* no valid cookie session */ }
-    }
-    if (state.sessionEpoch !== bootEpoch) return;
-    showAuth(hadCachedMe ? 'login' : 'signup');
-    return;
-  }
-
-  // Validate session before entering the app shell to prevent a flash-in followed by auto-logout
+  // Primary persistent auth: Firebase Google Sign-In
   try {
-    const res = await api.session({ retries: 1, timeout: 8000 });
-    if (state.sessionEpoch !== bootEpoch) return;
-    if (!res?.authenticated || !res?.user) {
-      clearSession();
-      showAuth('login');
+    const fbUser = await waitForInitialAuth();
+    if (fbUser) {
+      state.me = fbUser;
+      saveCachedMe(fbUser);
+      await onSignedIn();
       return;
     }
-    if (res.token) saveToken(res.token);
-    state.me = res.user;
-    saveCachedMe(res.user);
-    await onSignedIn();
   } catch (err) {
-    if (state.sessionEpoch !== bootEpoch) return;
-    const isTransient = err?.status === 0 || (typeof err?.status === 'number' && err.status >= 500);
-    // Allow offline/resilient cached fallback on transient network or 5xx server errors
-    if (hadCachedMe && state.me && isTransient) {
-      await onSignedIn();
-      const revalidateSession = async () => {
-        off('connectivity:online', revalidateSession);
-        if (state.sessionEpoch !== bootEpoch) return;
-        try {
-          const check = await api.session({ retries: 0, timeout: 6000 });
-          if (state.sessionEpoch !== bootEpoch) return;
-          if (check && check.authenticated === false) {
-            disconnectSocket();
-            closeConversation();
-            forceLogout();
-            return;
-          }
-          if (check?.authenticated && check?.user) {
-            if (check.token) {
-              saveToken(check.token);
-              updateSocketToken(check.token);
-            }
-            state.me = check.user;
-            saveCachedMe(check.user);
-            emit('me:updated', check.user);
-            emit('data:refresh-conversations');
-          }
-        } catch {
-          // still offline or transient error
-        }
-      };
-      on('connectivity:online', revalidateSession);
-      if (err?.status >= 500) {
-        setTimeout(() => { void revalidateSession(); }, 5000);
-      }
-    } else if (err?.status === 401 || err?.status === 403 || !hadCachedMe) {
-      clearSession();
-      showAuth('login');
-    } else {
-      await onSignedIn();
-    }
+    console.warn('Firebase auth init warning:', err);
   }
+
+  clearSession();
+  showAuth();
 }
 
 if ('serviceWorker' in navigator && !window.Capacitor?.isNativePlatform?.()) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js?v=31', { updateViaCache: 'none' })
+    navigator.serviceWorker.register('/sw.js?v=32', { updateViaCache: 'none' })
       .then((reg) => reg.update().catch(() => {}))
       .catch(() => { /* SW optional */ });
   });

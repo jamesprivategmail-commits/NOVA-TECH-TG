@@ -3,6 +3,7 @@ import { api, ApiError } from './api.js';
 import { state, saveToken, saveCachedMe, clearSession, emit } from './state.js';
 import { $, toast, setBusy, icon } from './ui.js';
 import { openSupportHub } from './support.js';
+import { signInWithGoogle, signOutFirebase, isFirebaseSessionActive } from './firebaseEngine.js';
 
 let els = {};
 
@@ -33,6 +34,7 @@ export function initAuth() {
   els.toSignup.querySelector('button')?.addEventListener('click', () => switchMode('signup'));
   els.signupForm.addEventListener('submit', onSignup);
   els.loginForm.addEventListener('submit', onLogin);
+  $('#google-signin-btn')?.addEventListener('click', onGoogleSignIn);
   els.login2faBack?.addEventListener('click', reset2faStep);
   [els.loginNovaId, els.loginPassword, els.login2faPin, els.signupName, els.signupPassword].forEach((input) => {
     input?.addEventListener('input', () => showError(''));
@@ -178,12 +180,43 @@ async function copyId() {
   }
 }
 
-export function showAuth(mode = 'signup') {
+async function onGoogleSignIn() {
+  showError('');
+  const btn = $('#google-signin-btn');
+  if (btn?.disabled) return;
+  setBusy(btn, true, 'Signing in...');
+  try {
+    const res = await signInWithGoogle();
+    if (!res?.user) throw new Error('Could not complete Google sign-in');
+    state.lastLoginAt = Date.now();
+    state.me = res.user;
+    saveCachedMe(res.user);
+    emit('auth:signed-in', res.user);
+  } catch (err) {
+    const msg = String(err?.message || '');
+    if (/popup-closed-by-user/i.test(msg)) {
+      showError('Sign-in popup was closed before completing.');
+    } else if (/popup-blocked/i.test(msg)) {
+      showError('Your browser blocked the sign-in popup. Allow popups and try again.');
+    } else if (/unauthorized-domain/i.test(msg)) {
+      showError('This preview domain is not yet authorized for Google Sign-In.');
+    } else if (/quota exceeded/i.test(msg)) {
+      showError('Daily free Firestore quota exceeded. Please try again after midnight Pacific.');
+    } else {
+      showError(msg || 'Google sign-in failed. Please try again.');
+    }
+  } finally {
+    setBusy(btn, false);
+  }
+}
+
+export function showAuth() {
   els.screen?.classList.remove('hidden');
   $('#app')?.classList.add('hidden');
-  if (els.signupForm) {
-    switchMode(mode === 'login' ? 'login' : 'signup');
-  }
+  $('#firebase-google-auth')?.classList.remove('hidden');
+  els.signupForm?.classList.add('hidden');
+  els.loginForm?.classList.add('hidden');
+  els.reveal?.classList.add('hidden');
   showError('');
 }
 
@@ -193,16 +226,18 @@ export function hideAuth() {
 }
 
 export function forceLogout() {
+  if (isFirebaseSessionActive()) return;
   clearSession();
-  showAuth('login');
+  showAuth();
   showError('');
 }
 
 // exposed for the settings screen
 export function logout() {
+  void signOutFirebase();
   api.logout().catch(() => {});
   clearSession();
-  showAuth('login');
+  showAuth();
   toast('Logged out');
 }
 

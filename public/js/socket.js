@@ -1,11 +1,17 @@
 // socket.js - real-time layer over the existing Socket.IO server
 import { state, emit, saveToken } from './state.js';
 import { api, apiOrigin } from './api.js';
+import { isFirebaseSessionActive, subscribeConversationMessages, firebaseApi } from './firebaseEngine.js';
 
 let socket = null;
 let connecting = null;
 
 export function connectSocket() {
+  if (isFirebaseSessionActive()) {
+    state.socketReady = true;
+    emit('socket:state', { connected: true });
+    return Promise.resolve(null);
+  }
   if (typeof state.token === 'string' && state.token.startsWith('local.')) {
     state.socketReady = false;
     return Promise.resolve(null);
@@ -125,10 +131,19 @@ export function updateSocketToken(token) {
 }
 
 export function joinConversation(conversationId) {
+  if (isFirebaseSessionActive()) {
+    subscribeConversationMessages(conversationId);
+    return;
+  }
   if (socket) socket.emit('conversation:join', { conversationId });
 }
 
 export function sendMessage({ conversationId, content, media, viewOnce = false, codeSnippet = null, location = null, sharedContact = null, fileName = null, fileSize = null, replyToId, statusReply, clientMessageId }) {
+  if (isFirebaseSessionActive()) {
+    return firebaseApi.sendMessage(conversationId, { content, media, viewOnce, replyToId })
+      .then((res) => ({ ok: true, message: res.message }))
+      .catch((err) => ({ error: err?.message || 'Could not send message' }));
+  }
   return new Promise((resolve) => {
     if (!socket || !socket.connected) return resolve({ error: 'Socket not connected' });
     let settled = false;
